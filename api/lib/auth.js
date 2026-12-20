@@ -34,6 +34,17 @@ export function verifyPassword(password, stored) {
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
+/**
+ * Constant-time check against a legacy plaintext password column. Only used
+ * once to upgrade old accounts to scrypt hashes on their next successful login.
+ */
+export function verifyLegacyPassword(password, stored) {
+  if (!stored || typeof stored !== 'string') return false;
+  const actual = Buffer.from(String(password));
+  const expected = Buffer.from(stored);
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
 // ---------------------------------------------------------------------------
 // Session tokens
 // ---------------------------------------------------------------------------

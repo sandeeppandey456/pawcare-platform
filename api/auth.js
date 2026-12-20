@@ -3,6 +3,7 @@ import { ensureSchema } from './lib/schema.js';
 import {
   hashPassword,
   verifyPassword,
+  verifyLegacyPassword,
   createSession,
   destroySession,
   getSessionUser,
@@ -130,7 +131,12 @@ export default async function handler(req, res) {
       // Always run a hash comparison so response time does not reveal whether
       // the account exists.
       const storedHash = user?.password_hash || 'scrypt$0000$00';
-      const valid = verifyPassword(password, storedHash);
+      let valid = verifyPassword(password, storedHash);
+      let needsPasswordUpgrade = false;
+      if (user && !user.password_hash && user.password) {
+        valid = verifyLegacyPassword(password, user.password);
+        needsPasswordUpgrade = valid;
+      }
 
       if (!user || !valid) {
         recordFailedAttempt(rateKey);
@@ -141,6 +147,14 @@ export default async function handler(req, res) {
         return res.status(401).json({ success: false, error: 'Invalid email, Vendor ID, or password' });
       }
       clearAttempts(rateKey);
+
+      if (needsPasswordUpgrade) {
+        // Upgrade legacy plaintext accounts in place and remove the plaintext.
+        await client.execute({
+          sql: 'UPDATE users SET password_hash = ?, password = NULL WHERE id = ?',
+          args: [hashPassword(password), user.id]
+        });
+      }
 
       if (Number(user.isBlocked) === 1 || user.status === 'blocked') {
         return res.status(403).json({

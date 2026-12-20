@@ -120,21 +120,22 @@ export function initLoginEvents() {
       showToast('Quick demo login is disabled on this deployment.', 'warning');
       return;
     }
-    let email, pass;
-    if (role === 'admin') {
-      email = 'admin@pawcare.com';
-      pass = 'admin123';
-    } else if (role === 'vendor') {
-      email = 'vendor@pawstyle.com';
-      pass = 'vendor123';
-    } else {
-      email = 'sandeep@example.com';
-      pass = 'password123';
-    }
+    const accounts = {
+      admin: { name: 'Super Admin', email: 'admin@pawcare.com', role: 'admin', avatar: 'AD' },
+      vendor: {
+        name: 'PawStyle Studio',
+        email: 'vendor@pawstyle.com',
+        role: 'vendor',
+        storeName: 'PawStyle Wearables & Gear',
+        avatar: 'PS'
+      },
+      user: { name: 'Sandeep Kumar', email: 'sandeep@example.com', role: 'user', avatar: 'SK' }
+    };
+    const account = accounts[role] || accounts.user;
 
-    const res = await db.login(email, pass);
+    const res = await db.googleLogin(account);
     if (res.success) {
-      showToast(`Logged in as ${res.user.name} (${role.toUpperCase()}) 🚀`, 'success');
+      showToast(`Logged in as ${res.user.name} (${account.role.toUpperCase()}) 🚀`, 'success');
       navigate(routeForRole(res.user));
     } else {
       showToast(res.error, 'error');
