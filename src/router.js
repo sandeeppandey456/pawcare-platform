@@ -4,9 +4,14 @@
 
 const routes = {};
 let currentRoute = null;
+let notFoundHandler = null;
 
 export function registerRoute(path, handler) {
   routes[path] = handler;
+}
+
+export function registerNotFound(handler) {
+  notFoundHandler = handler;
 }
 
 export function navigate(path) {
@@ -27,34 +32,52 @@ export function getCurrentRoute() {
   return hash || '/';
 }
 
+function decodePart(value) {
+  try {
+    return decodeURIComponent(value || '');
+  } catch {
+    return value || '';
+  }
+}
+
+function parseQuery(queryString, target) {
+  if (!queryString) return;
+  for (const pair of queryString.split('&')) {
+    if (!pair) continue;
+    const [rawKey, ...rest] = pair.split('=');
+    const key = decodePart(rawKey);
+    if (key) target[key] = decodePart(rest.join('='));
+  }
+}
+
 export function startRouter(onRouteChange) {
   function handleRoute() {
     const path = getCurrentRoute();
-    const basePath = path.split('?')[0];
-    
+    const basePath = path.split('?')[0].replace(/\/+$/, '') || '/';
+
     // Find matching route
     let handler = routes[basePath];
     let params = {};
-    
+
     if (!handler) {
       // Try pattern matching (e.g., /product/:id)
       for (const [routePath, routeHandler] of Object.entries(routes)) {
         const routeParts = routePath.split('/');
         const pathParts = basePath.split('/');
-        
+
         if (routeParts.length === pathParts.length) {
           let match = true;
           const tempParams = {};
-          
+
           for (let i = 0; i < routeParts.length; i++) {
             if (routeParts[i].startsWith(':')) {
-              tempParams[routeParts[i].slice(1)] = pathParts[i];
+              tempParams[routeParts[i].slice(1)] = decodePart(pathParts[i]);
             } else if (routeParts[i] !== pathParts[i]) {
               match = false;
               break;
             }
           }
-          
+
           if (match) {
             handler = routeHandler;
             params = tempParams;
@@ -63,26 +86,25 @@ export function startRouter(onRouteChange) {
         }
       }
     }
-    
+
     // Parse query params
-    const queryString = path.split('?')[1];
-    if (queryString) {
-      queryString.split('&').forEach(pair => {
-        const [key, value] = pair.split('=');
-        params[key] = decodeURIComponent(value || '');
-      });
-    }
-    
+    parseQuery(path.split('?')[1], params);
+
     if (handler) {
       currentRoute = basePath;
       if (onRouteChange) onRouteChange(basePath);
       handler(params);
     } else {
-      // 404 - redirect to home
-      navigate('/');
+      currentRoute = basePath;
+      if (onRouteChange) onRouteChange(basePath);
+      if (notFoundHandler) {
+        notFoundHandler(params);
+      } else {
+        navigate('/');
+      }
     }
   }
-  
+
   window.addEventListener('hashchange', handleRoute);
   handleRoute();
 }
@@ -90,12 +112,10 @@ export function startRouter(onRouteChange) {
 export function getQueryParams() {
   const path = getCurrentRoute();
   const params = {};
-  const queryString = path.split('?')[1];
-  if (queryString) {
-    queryString.split('&').forEach(pair => {
-      const [key, value] = pair.split('=');
-      params[key] = decodeURIComponent(value || '');
-    });
-  }
+  parseQuery(path.split('?')[1], params);
   return params;
+}
+
+export function getActiveRoute() {
+  return currentRoute;
 }

@@ -3,29 +3,69 @@
 // Supports Multi-Role (Admin, Vendor, User),
 // Subcategories, Google Reviews, and Cloud Sync
 // ==========================================
+//
+// Security model
+// --------------
+// * Real authentication + persistence happens on the server (/api/auth,
+//   /api/data) using scrypt password hashes and an HttpOnly session cookie.
+// * localStorage is a local cache so the app keeps working offline and as a
+//   static demo. Local demo accounts only ever store password *hashes*.
+// * User rows are never synced from the cloud into the browser.
 
 import * as seed from '../api/lib/seed-data.js';
+import { DEMO_USERS } from './data/demo-users.js';
+import { hashPassword } from './lib/hash.js';
 
 const DB_PREFIX = 'pawcare_';
+const SCHEMA_VERSION = 'v3';
 
-// Utility to get/set from localStorage
+// ---------------------------------------------------------------------------
+// Demo mode flag
+// ---------------------------------------------------------------------------
+export function isDemoMode() {
+  try {
+    if (import.meta.env?.DEV) return true;
+    return import.meta.env?.VITE_DEMO_MODE === 'true';
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Storage primitives
+// ---------------------------------------------------------------------------
 export function dbGet(key) {
   try {
     const data = localStorage.getItem(DB_PREFIX + key);
     return data ? JSON.parse(data) : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export function dbSet(key, value) {
-  localStorage.setItem(DB_PREFIX + key, JSON.stringify(value));
+  try {
+    localStorage.setItem(DB_PREFIX + key, JSON.stringify(value));
+    return true;
+  } catch (err) {
+    console.warn('PawCare: could not persist', key, err);
+    return false;
+  }
 }
 
 export function generateId() {
-  return Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function stamp(record) {
+  return { ...record, updatedAt: nowIso() };
 }
 
 // Re-export seed constants for easy reference
-export const SEED_USERS = seed.SEED_USERS;
 export const SEED_DOCTORS = seed.SEED_DOCTORS;
 export const SEED_HOSPITALS = seed.SEED_HOSPITALS;
 export const SEED_PRODUCTS = seed.SEED_PRODUCTS;
@@ -54,95 +94,295 @@ export const SEED_STRAY_REPORTS = [
 
 export const CITIES = ['Bangalore', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Coorg', 'Ooty'];
 
-// ==========================================
-// INITIALIZATION
-// ==========================================
+// ===========================================================================
+// INITIALIZATION & MIGRATIONS
+// ===========================================================================
 
-export function initDB() {
-  const version = 'v2_multi_role';
-  if (dbGet('db_version') !== version) {
-    dbSet('users', SEED_USERS);
-    dbSet('doctors', SEED_DOCTORS);
-    dbSet('hospitals', SEED_HOSPITALS);
-    dbSet('products', SEED_PRODUCTS);
-    dbSet('lostFound', SEED_LOST_FOUND);
-    dbSet('strayReports', SEED_STRAY_REPORTS);
-    dbSet('adoption', SEED_ADOPTION);
-    dbSet('boarding', SEED_BOARDING);
-    dbSet('places', SEED_PLACES);
-    dbSet('foodSuppliers', SEED_FOOD_SUPPLIERS);
-    dbSet('cremation', SEED_CREMATION);
-    dbSet('vaccinations', SEED_VACCINATIONS);
-    dbSet('vetVisits', SEED_VET_VISITS);
-    dbSet('cart', dbGet('cart') || []);
-    dbSet('bookings', dbGet('bookings') || []);
-    dbSet('orders', SEED_ORDERS);
-    dbSet('reviews', SEED_REVIEWS);
-    dbSet('cities', CITIES);
-    dbSet('selectedCity', 'Bangalore');
-    dbSet('blocked_list', dbGet('blocked_list') || []);
-    dbSet('db_version', version);
+function seedIfMissing(key, data) {
+  if (dbGet(key) === null) dbSet(key, data);
+}
+
+/**
+ * Bring a legacy browser's plaintext passwords into the hashed format.
+ */
+function migrateLocalPasswords() {
+  const users = dbGet('users');
+  if (!Array.isArray(users)) return;
+  let changed = false;
+  for (const user of users) {
+    if (user && user.password !== undefined) {
+      if (!user.passwordHash && user.password) {
+        user.passwordHash = hashPassword(user.password);
+      }
+      delete user.password;
+      changed = true;
+    }
+  }
+  if (changed) dbSet('users', users);
+}
+
+export async function initDB() {
+  // 1. Seed only tables that do not exist yet. Existing data is never wiped.
+  seedIfMissing('users', DEMO_USERS);
+  seedIfMissing('doctors', seed.SEED_DOCTORS);
+  seedIfMissing('hospitals', seed.SEED_HOSPITALS);
+  seedIfMissing('products', seed.SEED_PRODUCTS);
+  seedIfMissing('lostFound', SEED_LOST_FOUND);
+  seedIfMissing('strayReports', SEED_STRAY_REPORTS);
+  seedIfMissing('adoption', seed.SEED_ADOPTION);
+  seedIfMissing('boarding', seed.SEED_BOARDING);
+  seedIfMissing('places', seed.SEED_PLACES);
+  seedIfMissing('foodSuppliers', seed.SEED_FOOD_SUPPLIERS);
+  seedIfMissing('cremation', seed.SEED_CREMATION);
+  seedIfMissing('vaccinations', seed.SEED_VACCINATIONS);
+  seedIfMissing('vetVisits', seed.SEED_VET_VISITS);
+  seedIfMissing('bookings', []);
+  seedIfMissing('orders', SEED_ORDERS);
+  seedIfMissing('reviews', SEED_REVIEWS);
+  seedIfMissing('cities', CITIES);
+  seedIfMissing('selectedCity', 'Bangalore');
+  seedIfMissing('blocked_list', []);
+
+  // 2. Migrations (run on every boot; each one is idempotent).
+  migrateLocalPasswords();
+
+  // Move the legacy shared cart to the guest cart.
+  const legacyCart = dbGet('cart');
+  if (dbGet('cart:guest') === null && Array.isArray(legacyCart)) {
+    dbSet('cart:guest', legacyCart);
+  }
+  if (legacyCart !== null) {
+    try { localStorage.removeItem(DB_PREFIX + 'cart'); } catch { /* ignore */ }
   }
 
-  // Background sync with cloud
+  dbSet('db_version', SCHEMA_VERSION);
+
+  // 3. Restore the server session before the first render, then sync data in
+  //    the background. Failures are swallowed (offline/demo mode).
+  try {
+    await hydrateSession();
+  } catch {
+    // offline — keep the cached session
+  }
   syncWithCloud();
+  flushOutbox();
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => { flushOutbox(); });
+  }
 }
 
-async function syncWithCloud() {
-  try {
-    const res = await fetch('/api/setup', { method: 'POST' });
-    if (!res.ok) return;
+// ===========================================================================
+// API TRANSPORT + OFFLINE OUTBOX
+// ===========================================================================
 
-    const tables = ['doctors', 'hospitals', 'products', 'adoption', 'boarding', 'places', 'food_suppliers', 'cremation', 'users', 'blocked_list'];
-    for (const t of tables) {
-      try {
-        const dataRes = await fetch(`/api/data?table=${t}`);
-        if (dataRes.ok) {
-          const rows = await dataRes.json();
-          if (Array.isArray(rows)) {
-            const keyMap = {
-              food_suppliers: 'foodSuppliers',
-              lost_found: 'lostFound',
-              stray_reports: 'strayReports',
-              vet_visits: 'vetVisits',
-              blocked_list: 'blocked_list'
-            };
-            const storageKey = keyMap[t] || t;
-            const currentLocal = dbGet(storageKey) || [];
+const OUTBOX_KEY = 'outbox';
 
-            // Merge cloud rows and preserve local items that haven't reached cloud yet
-            const cloudIds = new Set(rows.map(r => r.id));
-            const localOnly = currentLocal.filter(item => item && item.id && !cloudIds.has(item.id));
-            dbSet(storageKey, [...rows, ...localOnly]);
-          }
-        }
-      } catch { /* ignore */ }
-    }
-  } catch { /* offline mode */ }
+function readOutbox() {
+  const list = dbGet(OUTBOX_KEY);
+  return Array.isArray(list) ? list : [];
 }
 
-export async function cloudSave(table, data) {
+function writeOutbox(list) {
+  dbSet(OUTBOX_KEY, list.slice(-200));
+}
+
+function enqueueOutbox(op) {
+  const list = readOutbox().filter((x) => !(x.table === op.table && x.id === op.id));
+  list.push(op);
+  writeOutbox(list);
+}
+
+/**
+ * Send a row to the server. Returns true when the operation should not be
+ * retried (success, or a permanent 4xx rejection), false on transient failure.
+ */
+async function sendSave(table, data) {
   try {
-    const res = await fetch(`/api/data?table=${table}`, {
+    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
-    return await res.json();
-  } catch { /* continue locally */ }
+    return res.ok || (res.status >= 400 && res.status < 500);
+  } catch {
+    return false;
+  }
+}
+
+async function sendDelete(table, id) {
+  try {
+    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}&id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include'
+    });
+    return res.ok || (res.status >= 400 && res.status < 500);
+  } catch {
+    return false;
+  }
+}
+
+let flushing = false;
+
+/**
+ * Retry queued writes that failed while offline. Called on boot and when the
+ * browser comes back online.
+ */
+export async function flushOutbox() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    const pending = readOutbox();
+    if (pending.length === 0) return;
+    const remaining = [];
+    for (const op of pending) {
+      const ok = op.action === 'delete'
+        ? await sendDelete(op.table, op.id)
+        : await sendSave(op.table, op.data);
+      if (!ok) remaining.push(op);
+    }
+    writeOutbox(remaining);
+  } finally {
+    flushing = false;
+  }
+}
+
+export async function cloudSave(table, data) {
+  const record = data.updatedAt ? data : stamp(data);
+  const ok = await sendSave(table, record);
+  if (!ok) enqueueOutbox({ action: 'save', table, id: record.id, data: record, at: Date.now() });
+  return ok;
 }
 
 export async function cloudDelete(table, id) {
-  try {
-    await fetch(`/api/data?table=${table}&id=${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
-  } catch { /* continue locally */ }
+  const ok = await sendDelete(table, id);
+  if (!ok) enqueueOutbox({ action: 'delete', table, id, at: Date.now() });
+  return ok;
 }
 
-// ==========================================
+/**
+ * Merge cloud rows into a local list. The copy with the newer `updatedAt`
+ * wins; ties favour the cloud copy.
+ */
+export function mergeById(local, remote) {
+  const map = new Map();
+  for (const item of local || []) {
+    if (item && item.id) map.set(item.id, item);
+  }
+  for (const item of remote || []) {
+    if (!item || !item.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      continue;
+    }
+    const localTime = Date.parse(existing.updatedAt || '') || 0;
+    const remoteTime = Date.parse(item.updatedAt || '') || 0;
+    if (remoteTime >= localTime) map.set(item.id, item);
+  }
+  return Array.from(map.values());
+}
+
+// Tables that may be pulled into the browser cache. `users` is intentionally
+// absent: account rows (even without hashes) are never bulk-synced.
+const SYNC_TABLES = {
+  doctors: 'doctors',
+  hospitals: 'hospitals',
+  products: 'products',
+  adoption: 'adoption',
+  boarding: 'boarding',
+  places: 'places',
+  food_suppliers: 'foodSuppliers',
+  cremation: 'cremation',
+  lost_found: 'lostFound',
+  stray_reports: 'strayReports',
+  reviews: 'reviews'
+};
+
+const USER_SCOPED_SYNC = {
+  vaccinations: 'vaccinations',
+  vet_visits: 'vetVisits',
+  bookings: 'bookings',
+  orders: 'orders'
+};
+
+async function fetchTableRows(table) {
+  try {
+    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}`, { credentials: 'include' });
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) ? rows : null;
+  } catch {
+    // offline — keep local cache
+    return null;
+  }
+}
+
+async function pullTables(pairs) {
+  let changed = false;
+  await Promise.all(pairs.map(async ([table, storageKey]) => {
+    const rows = await fetchTableRows(table);
+    if (!rows) return;
+    const current = dbGet(storageKey) || [];
+    const merged = mergeById(current, rows);
+    if (JSON.stringify(merged) !== JSON.stringify(current)) {
+      dbSet(storageKey, merged);
+      changed = true;
+    }
+  }));
+  return changed;
+}
+
+/**
+ * Pull the signed-in user's private rows (bookings, orders, health records)
+ * from the server. Called after login so the UI has fresh data immediately.
+ */
+export async function syncUserData() {
+  if (!getCurrentUser()) return false;
+  return pullTables(Object.entries(USER_SCOPED_SYNC));
+}
+
+/**
+ * Pull the full user directory and blocklist for administrators. Only admins
+ * can read these tables; the server never returns password hashes.
+ */
+export async function refreshAdminData() {
+  const user = getCurrentUser();
+  if (!user || user.role !== 'admin') return false;
+  let changed = false;
+  for (const [table, storageKey] of [['users', 'users'], ['blocked_list', 'blocked_list']]) {
+    const rows = await fetchTableRows(table);
+    if (!rows) continue;
+    const current = dbGet(storageKey) || [];
+    const merged = mergeById(current, rows);
+    if (table === 'users') {
+      // Keep local demo password hashes so offline sign-in keeps working.
+      const localById = new Map(current.map((u) => [u.id, u]));
+      for (const row of merged) {
+        const local = localById.get(row.id);
+        if (!row.passwordHash && local?.passwordHash) row.passwordHash = local.passwordHash;
+      }
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(current)) {
+      dbSet(storageKey, merged);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+async function syncWithCloud() {
+  // Never bootstrap the schema from a page load. Setup is an explicit,
+  // admin/token-gated operation (npm run db:setup or POST /api/setup).
+  const pairs = Object.entries(SYNC_TABLES);
+  if (getCurrentUser()) pairs.push(...Object.entries(USER_SCOPED_SYNC));
+  await pullTables(pairs);
+}
+
+// ===========================================================================
 // SECURITY & BLOCKLIST (EMAILS & PHONES)
-// ==========================================
+// ===========================================================================
 
 export function getBlockedList() {
   return dbGet('blocked_list') || [];
@@ -153,7 +393,7 @@ export function isBlocked(email = '', phone = '') {
   const cleanEmail = (email || '').trim().toLowerCase();
   const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
 
-  return list.some(item => {
+  return list.some((item) => {
     if (item.type === 'email' && cleanEmail && item.value.trim().toLowerCase() === cleanEmail) {
       return true;
     }
@@ -172,7 +412,7 @@ export function addBlockedEntry({ type, value, reason = 'Administrative restrict
   const cleanVal = (value || '').trim();
   if (!cleanVal) return { success: false, error: 'Value is required' };
 
-  const exists = list.find(b => b.type === type && b.value.toLowerCase() === cleanVal.toLowerCase());
+  const exists = list.find((b) => b.type === type && b.value.toLowerCase() === cleanVal.toLowerCase());
   if (exists) {
     return { success: false, error: `This ${type} is already blocked.` };
   }
@@ -183,7 +423,8 @@ export function addBlockedEntry({ type, value, reason = 'Administrative restrict
     value: cleanVal,
     reason,
     blockedBy,
-    createdAt: new Date().toISOString()
+    createdAt: nowIso(),
+    updatedAt: nowIso()
   };
 
   list.unshift(newEntry);
@@ -194,89 +435,178 @@ export function addBlockedEntry({ type, value, reason = 'Administrative restrict
 
 export function removeBlockedEntry(id) {
   let list = getBlockedList();
-  list = list.filter(b => b.id !== id);
+  list = list.filter((b) => b.id !== id);
   dbSet('blocked_list', list);
   cloudDelete('blocked_list', id);
   return { success: true };
 }
 
-// ==========================================
+// ===========================================================================
 // AUTHENTICATION & MULTI-ROLE
-// ==========================================
+// ===========================================================================
 
 export function getCurrentUser() {
   return dbGet('currentUser');
 }
 
-export function login(identifier, password) {
+function stripSecrets(user) {
+  if (!user) return null;
+  const { password: _p, passwordHash: _h, ...safe } = user;
+  return safe;
+}
+
+/**
+ * Keep a local copy of a server-authenticated account so the same browser can
+ * still sign in while offline (using the local hash, never plaintext).
+ */
+function cacheUserForOffline(user, password) {
+  if (!user?.id) return;
   const users = dbGet('users') || [];
-  const cleanId = (identifier || '').trim().toLowerCase();
-  const user = users.find(u => {
-    const idMatch = (u.email && u.email.toLowerCase() === cleanId) ||
-                    (u.id && u.id.toLowerCase() === cleanId) ||
-                    (u.vendorId && u.vendorId.toLowerCase() === cleanId) ||
-                    (u.storeName && u.storeName.toLowerCase() === cleanId);
-    const passMatch = u.password === password ||
-                      (u.role === 'admin' && password === 'admin123') ||
-                      (u.role === 'vendor' && password === 'vendor123') ||
-                      (u.role === 'user' && password === 'password123');
-    return idMatch && passMatch;
-  });
-
-  if (user) {
-    if (user.isBlocked || user.status === 'blocked') {
-      return {
-        success: false,
-        error: `This account has been suspended by an administrator.${user.blockedReason ? ' Reason: ' + user.blockedReason : ' Please contact support.'}`
-      };
-    }
-    if (isBlocked(user.email, user.phone)) {
-      return {
-        success: false,
-        error: 'This account has been suspended by an administrator. Please contact support.'
-      };
-    }
-
-    const { password: _, ...safeUser } = user;
-    dbSet('currentUser', safeUser);
-    return { success: true, user: safeUser };
+  const email = String(user.email || '').toLowerCase();
+  const index = users.findIndex((u) => u.id === user.id || (email && String(u.email || '').toLowerCase() === email));
+  const cached = { ...user, ...(password ? { passwordHash: hashPassword(password) } : {}) };
+  if (index === -1) {
+    users.push(cached);
+  } else {
+    users[index] = { ...users[index], ...cached };
   }
-  return { success: false, error: 'Invalid email, Vendor ID, or password' };
+  dbSet('users', users);
+}
+
+function matchesIdentifier(user, cleanId) {
+  return [user.email, user.id, user.vendorId, user.storeName]
+    .some((v) => typeof v === 'string' && v.toLowerCase() === cleanId);
+}
+
+/**
+ * Call a /api/auth action. Distinguishes "no backend" (unreachable) from
+ * "backend rejected the request".
+ */
+async function apiAuth(action, body) {
+  try {
+    const res = await fetch(`/api/auth?action=${encodeURIComponent(action)}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      credentials: 'include',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+
+    const noBackend = res.status === 404 || res.status === 405 || res.status === 501 || res.status === 503 || data === null;
+    return { reachable: !noBackend, ok: res.ok, status: res.status, data };
+  } catch {
+    return { reachable: false, ok: false, status: 0, data: null };
+  }
+}
+
+function suspendedError(user) {
+  return `This account has been suspended by an administrator.${user.blockedReason ? ' Reason: ' + user.blockedReason : ' Please contact support.'}`;
+}
+
+// --- Cart is per user ------------------------------------------------------
+function cartKey() {
+  const user = getCurrentUser();
+  return 'cart:' + (user?.id || 'guest');
+}
+
+function mergeGuestCart(userId) {
+  const guest = dbGet('cart:guest');
+  if (!Array.isArray(guest) || guest.length === 0) return;
+  const key = 'cart:' + userId;
+  if (!Array.isArray(dbGet(key)) || dbGet(key).length === 0) {
+    dbSet(key, guest);
+  }
+  dbSet('cart:guest', []);
+}
+
+/**
+ * Sign in. When the backend is available it is authoritative (scrypt hash +
+ * HttpOnly session cookie). Without a backend, the hashed local demo accounts
+ * are used.
+ */
+export async function login(identifier, password) {
+  const cleanId = String(identifier || '').trim().toLowerCase();
+  if (!cleanId || !password) {
+    return { success: false, error: 'Email and password are required' };
+  }
+
+  const api = await apiAuth('login', { identifier: cleanId, password });
+  if (api.reachable) {
+    if (api.ok && api.data?.success) {
+      cacheUserForOffline(api.data.user, password);
+      dbSet('currentUser', api.data.user);
+      mergeGuestCart(api.data.user.id);
+      await syncUserData();
+      return { success: true, user: api.data.user };
+    }
+    return { success: false, error: api.data?.error || 'Invalid email, Vendor ID, or password' };
+  }
+
+  // Offline / demo mode
+  const users = dbGet('users') || [];
+  const user = users.find((u) => matchesIdentifier(u, cleanId));
+  if (!user || user.passwordHash !== hashPassword(password)) {
+    return { success: false, error: 'Invalid email, Vendor ID, or password' };
+  }
+  if (user.isBlocked || user.status === 'blocked' || isBlocked(user.email, user.phone)) {
+    return { success: false, error: suspendedError(user) };
+  }
+
+  const safe = stripSecrets(user);
+  dbSet('currentUser', safe);
+  mergeGuestCart(user.id);
+  return { success: true, user: safe };
 }
 
 export function updateCurrentUser(updates) {
   const currentUser = getCurrentUser();
   if (!currentUser) return null;
   const users = dbGet('users') || [];
-  const user = users.find(u => u.id === currentUser.id);
+  const user = users.find((u) => u.id === currentUser.id);
   if (user) {
     Object.assign(user, updates);
     dbSet('users', users);
-    cloudSave('users', user);
   }
   const updatedCurrent = { ...currentUser, ...updates };
   dbSet('currentUser', updatedCurrent);
+  // Prefer sending only the changed fields (the API upserts per column).
+  cloudSave('users', { id: currentUser.id, ...updates });
   return updatedCurrent;
 }
 
-export function googleLogin(customData = null) {
-  const defaultGoogle = {
-    name: 'Sandeep Kumar',
-    email: 'sandeep.pandey@gmail.com',
-    role: 'user',
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&h=100&fit=crop',
-    city: 'Bangalore'
-  };
+/**
+ * Demo account switcher. Only enabled when DEMO_MODE is on (dev server or
+ * VITE_DEMO_MODE=true). It is not real Google OAuth.
+ */
+export async function googleLogin(account) {
+  if (!isDemoMode()) {
+    return { success: false, error: 'Demo sign-in is disabled on this deployment.' };
+  }
+  if (!account?.email) return { success: false, error: 'Missing account' };
 
-  const account = customData || defaultGoogle;
-
-  if (isBlocked(account.email)) {
-    return { success: false, error: 'Access restricted: This Google account has been blocked by administrators.' };
+  const api = await apiAuth('demo-login', { email: account.email });
+  if (api.reachable) {
+    if (api.ok && api.data?.success) {
+      dbSet('currentUser', api.data.user);
+      mergeGuestCart(api.data.user.id);
+      await syncUserData();
+      return { success: true, user: api.data.user };
+    }
+    return { success: false, error: api.data?.error || 'Demo account unavailable' };
   }
 
+  // Offline demo fallback
+  if (isBlocked(account.email)) {
+    return { success: false, error: 'Access restricted: This account has been blocked by administrators.' };
+  }
   const users = dbGet('users') || [];
-  let user = users.find(u => u.email.toLowerCase() === account.email.toLowerCase());
-
+  let user = users.find((u) => u.email?.toLowerCase() === account.email.toLowerCase());
   if (user) {
     if (user.isBlocked || user.status === 'blocked') {
       return { success: false, error: 'This account has been suspended by an administrator.' };
@@ -287,7 +617,7 @@ export function googleLogin(customData = null) {
       name: account.name,
       email: account.email,
       role: account.role || 'user',
-      avatar: account.avatar || account.name.split(' ').map(n=>n[0]).join('').slice(0,2),
+      avatar: account.avatar || account.name.split(' ').map((n) => n[0]).join('').slice(0, 2),
       city: account.city || 'Bangalore',
       googleAuth: true,
       storeName: account.storeName || null,
@@ -297,95 +627,168 @@ export function googleLogin(customData = null) {
     };
     users.push(user);
     dbSet('users', users);
-    cloudSave('users', user);
   }
 
-  const { password: _, ...safeUser } = user;
-  dbSet('currentUser', safeUser);
-  return { success: true, user: safeUser };
+  const safe = stripSecrets(user);
+  dbSet('currentUser', safe);
+  return { success: true, user: safe };
 }
 
-export function signup(userData) {
-  if (isBlocked(userData.email, userData.phone)) {
+export async function signup(userData) {
+  const name = String(userData.name || '').trim();
+  const email = String(userData.email || '').trim().toLowerCase();
+  const password = String(userData.password || '');
+  if (!name || !email || password.length < 6) {
+    return { success: false, error: 'Name, email and a 6+ character password are required' };
+  }
+
+  const api = await apiAuth('signup', {
+    name, email, password,
+    phone: userData.phone || '',
+    city: userData.city || 'Bangalore'
+  });
+  if (api.reachable) {
+    if (api.ok && api.data?.success) {
+      cacheUserForOffline(api.data.user, password);
+      dbSet('currentUser', api.data.user);
+      await syncUserData();
+      return { success: true, user: api.data.user };
+    }
+    return { success: false, error: api.data?.error || 'Could not create account' };
+  }
+
+  // Offline / demo mode
+  if (isBlocked(email, userData.phone)) {
     return {
       success: false,
       error: 'Registration blocked: This email address or phone number has been restricted by administrators.'
     };
   }
-
   const users = dbGet('users') || [];
-  if (users.find(u => u.email.toLowerCase() === userData.email.toLowerCase())) {
+  if (users.find((u) => u.email?.toLowerCase() === email)) {
     return { success: false, error: 'Email already registered' };
   }
   const newUser = {
     id: generateId(),
-    ...userData,
-    avatar: userData.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2),
+    name,
+    email,
+    phone: userData.phone || '',
+    city: userData.city || 'Bangalore',
+    passwordHash: hashPassword(password),
+    avatar: name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2),
     role: userData.role || 'user',
     isBlocked: 0,
-    status: 'active'
+    status: 'active',
+    updatedAt: nowIso()
   };
   users.push(newUser);
   dbSet('users', users);
-  cloudSave('users', newUser);
-  const { password: _, ...safeUser } = newUser;
-  dbSet('currentUser', safeUser);
-  return { success: true, user: safeUser };
+  const safe = stripSecrets(newUser);
+  dbSet('currentUser', safe);
+  return { success: true, user: safe };
 }
 
-export function vendorSignup(vendorData) {
-  if (isBlocked(vendorData.email, vendorData.phone)) {
+export async function vendorSignup(vendorData) {
+  const storeName = String(vendorData.storeName || '').trim();
+  const email = String(vendorData.email || '').trim().toLowerCase();
+  const password = String(vendorData.password || '');
+  if (!storeName || !email || password.length < 6) {
+    return { success: false, error: 'Store name, email and a 6+ character password are required' };
+  }
+
+  const api = await apiAuth('vendor-signup', {
+    storeName,
+    businessType: vendorData.businessType || 'Wearables & Clothes',
+    gstin: vendorData.gstin || '',
+    city: vendorData.city || 'Bangalore',
+    storeDescription: vendorData.storeDescription || '',
+    contactName: vendorData.contactName || storeName,
+    email,
+    phone: vendorData.phone || '',
+    payoutUpi: vendorData.payoutUpi || '',
+    password
+  });
+  if (api.reachable) {
+    if (api.ok && api.data?.success) {
+      cacheUserForOffline(api.data.user, password);
+      dbSet('currentUser', api.data.user);
+      await syncUserData();
+      return { success: true, user: api.data.user };
+    }
+    return { success: false, error: api.data?.error || 'Could not create vendor account' };
+  }
+
+  // Offline / demo mode
+  if (isBlocked(email, vendorData.phone)) {
     return {
       success: false,
       error: 'Registration blocked: This email address or phone number has been restricted by administrators.'
     };
   }
-
   const users = dbGet('users') || [];
-  if (users.find(u => u.email.toLowerCase() === vendorData.email.toLowerCase())) {
+  if (users.find((u) => u.email?.toLowerCase() === email)) {
     return { success: false, error: 'Email already registered' };
   }
 
   const vendorNum = Math.floor(100000 + Math.random() * 900000);
   const vendorCode = 'VND-' + vendorNum;
-  const newVendorId = 'vnd_' + generateId();
-
   const newVendor = {
-    id: newVendorId,
+    id: 'vnd_' + generateId(),
     vendorId: vendorCode,
-    name: vendorData.contactName || vendorData.name,
-    email: vendorData.email,
-    password: vendorData.password,
-    phone: vendorData.phone,
+    name: vendorData.contactName || vendorData.name || storeName,
+    email,
+    passwordHash: hashPassword(password),
+    phone: vendorData.phone || '',
     city: vendorData.city || 'Bangalore',
     role: 'vendor',
-    storeName: vendorData.storeName,
+    storeName,
     businessType: vendorData.businessType || 'Wearables & Clothes',
-    gstin: vendorData.gstin || '29AAAAA0000A1Z5',
+    gstin: vendorData.gstin || '',
     payoutUpi: vendorData.payoutUpi || '',
     storeDescription: vendorData.storeDescription || '',
-    avatar: vendorData.storeName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'VN',
+    avatar: storeName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'VN',
     isBlocked: 0,
     status: 'active',
-    createdAt: new Date().toISOString()
+    createdAt: nowIso(),
+    updatedAt: nowIso()
   };
 
   users.push(newVendor);
   dbSet('users', users);
-  cloudSave('users', newVendor);
 
-  const { password: _, ...safeVendor } = newVendor;
-  dbSet('currentUser', safeVendor);
-  return { success: true, user: safeVendor };
+  const safe = stripSecrets(newVendor);
+  dbSet('currentUser', safe);
+  return { success: true, user: safe };
 }
 
-export function logout() {
-  localStorage.removeItem(DB_PREFIX + 'currentUser');
+export async function logout() {
+  try {
+    await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'include' });
+  } catch {
+    // offline — just clear local session
+  }
+  try {
+    localStorage.removeItem(DB_PREFIX + 'currentUser');
+  } catch { /* ignore */ }
 }
 
-// ==========================================
+/**
+ * Restore a server session (if any) into the local cache.
+ */
+export async function hydrateSession() {
+  const api = await apiAuth('me');
+  if (!api.reachable) return;
+  if (api.ok && api.data?.user) {
+    dbSet('currentUser', api.data.user);
+  } else if (api.ok && !api.data?.user && dbGet('currentUser')) {
+    // Server is authoritative and the session is gone/expired.
+    try { localStorage.removeItem(DB_PREFIX + 'currentUser'); } catch { /* ignore */ }
+  }
+}
+
+// ===========================================================================
 // GETTERS
-// ==========================================
+// ===========================================================================
 
 export function getDoctors() { return dbGet('doctors') || []; }
 export function getHospitals() { return dbGet('hospitals') || []; }
@@ -404,24 +807,27 @@ export function getSelectedCity() { return dbGet('selectedCity') || 'Bangalore';
 export function setSelectedCity(city) { dbSet('selectedCity', city); }
 export function getReviews() { return dbGet('reviews') || []; }
 
-// ==========================================
+// ===========================================================================
 // GOOGLE REVIEWS
-// ==========================================
+// ===========================================================================
 
 export function getGoogleReviews(entityId = null) {
   const reviews = dbGet('reviews') || [];
   if (!entityId) return reviews;
-  return reviews.filter(r => r.entityId === entityId);
+  return reviews.filter((r) => r.entityId === entityId);
 }
 
 export function addGoogleReview(review) {
   const reviews = getReviews();
+  const user = getCurrentUser();
   const newReview = {
     id: 'rev_' + generateId(),
     ...review,
+    userId: user?.id || null,
     date: 'Just now',
     likes: 0,
-    reviewerLevel: 'Google Verified Reviewer'
+    reviewerLevel: 'Google Verified Reviewer',
+    updatedAt: nowIso()
   };
   reviews.unshift(newReview);
   dbSet('reviews', reviews);
@@ -429,18 +835,19 @@ export function addGoogleReview(review) {
   return newReview;
 }
 
-// ==========================================
+// ===========================================================================
 // VENDOR OPERATIONS
-// ==========================================
+// ===========================================================================
 
 export function getVendorProducts(vendorId) {
   const products = getProducts();
   if (!vendorId) return [];
-  return products.filter(p => p.vendorId === vendorId || p.seller === vendorId);
+  return products.filter((p) => p.vendorId === vendorId || p.seller === vendorId);
 }
 
 export function addVendorProduct(product) {
   const products = getProducts();
+  const user = getCurrentUser();
   const newProduct = {
     id: 'prod_' + generateId(),
     inStock: true,
@@ -449,7 +856,10 @@ export function addVendorProduct(product) {
     rating: 5.0,
     reviews: 1,
     tag: 'New Arrival',
-    ...product
+    ...product,
+    vendorId: product.vendorId || user?.id,
+    vendorCode: product.vendorCode || user?.vendorId || user?.id,
+    updatedAt: nowIso()
   };
   products.unshift(newProduct);
   dbSet('products', products);
@@ -459,9 +869,9 @@ export function addVendorProduct(product) {
 
 export function updateVendorProduct(productId, updates) {
   const products = getProducts();
-  const index = products.findIndex(p => p.id === productId);
+  const index = products.findIndex((p) => p.id === productId);
   if (index !== -1) {
-    products[index] = { ...products[index], ...updates };
+    products[index] = { ...products[index], ...updates, updatedAt: nowIso() };
     dbSet('products', products);
     cloudSave('products', products[index]);
     return products[index];
@@ -471,7 +881,7 @@ export function updateVendorProduct(productId, updates) {
 
 export function deleteVendorProduct(productId) {
   let products = getProducts();
-  products = products.filter(p => p.id !== productId);
+  products = products.filter((p) => p.id !== productId);
   dbSet('products', products);
   cloudDelete('products', productId);
 }
@@ -479,51 +889,117 @@ export function deleteVendorProduct(productId) {
 export function getVendorOrders(vendorId) {
   const orders = getOrders();
   if (!vendorId) return orders;
-  return orders.filter(o => {
-    return o.items && o.items.some(item => item.vendorId === vendorId);
-  });
+  return orders.filter((o) => o.items && o.items.some((item) => item.vendorId === vendorId));
 }
 
 export function updateOrderStatus(orderId, status) {
   const orders = getOrders();
-  const order = orders.find(o => o.id === orderId);
+  const order = orders.find((o) => o.id === orderId);
   if (order) {
     order.status = status;
+    order.updatedAt = nowIso();
     dbSet('orders', orders);
-    cloudSave('orders', order);
+    // Only the changed columns are sent; the API upserts per column.
+    cloudSave('orders', { id: order.id, status, updatedAt: order.updatedAt });
     return order;
   }
   return null;
 }
 
-// ==========================================
+// ===========================================================================
 // ADMIN FULL CONTROL OPERATIONS
-// ==========================================
+// ===========================================================================
 
 export function adminGetAllUsers() {
   return dbGet('users') || [];
 }
 
+export async function adminCreateUser(userData) {
+  const name = String(userData.name || '').trim();
+  const email = String(userData.email || '').trim().toLowerCase();
+  const password = String(userData.password || '');
+  const role = ['user', 'vendor', 'admin'].includes(userData.role) ? userData.role : 'user';
+  if (!name) return { success: false, error: 'Name is required' };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { success: false, error: 'Please enter a valid email address' };
+  }
+  if (password.length < 6) {
+    return { success: false, error: 'Password must be at least 6 characters' };
+  }
+
+  const users = adminGetAllUsers();
+  if (users.find((u) => u.email?.toLowerCase() === email)) {
+    return { success: false, error: 'Email already registered' };
+  }
+
+  const api = await apiAuth('admin-create-user', {
+    name,
+    email,
+    phone: String(userData.phone || '').trim(),
+    city: String(userData.city || 'Bangalore').trim() || 'Bangalore',
+    role,
+    password
+  });
+
+  if (api.reachable) {
+    if (!(api.ok && api.data?.success)) {
+      return { success: false, error: api.data?.error || 'Could not create account' };
+    }
+    const created = api.data.user;
+    // Cache the account locally (with a local hash) so offline login works too.
+    users.push({ ...created, passwordHash: hashPassword(password) });
+    dbSet('users', users);
+    return { success: true, user: stripSecrets(created) };
+  }
+
+  // Offline / demo mode
+  if (isBlocked(email, userData.phone)) {
+    return {
+      success: false,
+      error: 'Registration blocked: This email address or phone number has been restricted by administrators.'
+    };
+  }
+  const newUser = {
+    id: generateId(),
+    name,
+    email,
+    phone: String(userData.phone || '').trim(),
+    city: String(userData.city || 'Bangalore').trim() || 'Bangalore',
+    passwordHash: hashPassword(password),
+    avatar: name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2),
+    role,
+    vendorId: role === 'vendor' ? 'VND-' + Math.floor(100000 + Math.random() * 900000) : undefined,
+    storeName: userData.storeName || undefined,
+    isBlocked: 0,
+    status: 'active',
+    createdAt: nowIso(),
+    updatedAt: nowIso()
+  };
+  users.push(newUser);
+  dbSet('users', users);
+  return { success: true, user: stripSecrets(newUser) };
+}
+
 export function adminDeleteUser(userId) {
   let users = adminGetAllUsers();
-  users = users.filter(u => u.id !== userId);
+  users = users.filter((u) => u.id !== userId);
   dbSet('users', users);
   cloudDelete('users', userId);
 }
 
 export function adminToggleBlockUser(userId, reason = 'Account suspended by administrator') {
   const users = adminGetAllUsers();
-  const user = users.find(u => u.id === userId);
+  const user = users.find((u) => u.id === userId);
   if (!user) return null;
 
   user.isBlocked = user.isBlocked ? 0 : 1;
   user.status = user.isBlocked ? 'blocked' : 'active';
   user.blockedReason = user.isBlocked ? reason : null;
+  user.updatedAt = nowIso();
 
   dbSet('users', users);
   cloudSave('users', user);
 
-  // If newly blocked, automatically add their email & phone to blocked_list
   if (user.isBlocked) {
     if (user.email) {
       addBlockedEntry({
@@ -543,7 +1019,6 @@ export function adminToggleBlockUser(userId, reason = 'Account suspended by admi
     }
   }
 
-  // If this user is currently logged in, force logout
   const current = getCurrentUser();
   if (current && current.id === userId && user.isBlocked) {
     logout();
@@ -553,39 +1028,35 @@ export function adminToggleBlockUser(userId, reason = 'Account suspended by admi
 }
 
 export function adminUpdateUserRole(userId, newRole) {
-  const users = adminGetAllUsers();
-  const user = users.find(u => u.id === userId);
-  if (user) {
-    user.role = newRole;
-    dbSet('users', users);
-    return user;
-  }
-  return null;
+  return adminUpdateUser(userId, { role: newRole });
 }
 
 export function adminUpdateUser(userId, updates) {
   const users = adminGetAllUsers();
-  const user = users.find(u => u.id === userId);
+  const user = users.find((u) => u.id === userId);
   if (user) {
-    Object.assign(user, updates);
+    Object.assign(user, updates, { updatedAt: nowIso() });
     dbSet('users', users);
-    return user;
+    cloudSave('users', user);
+    return stripSecrets(user);
   }
   return null;
 }
 
 export function adminAddUserItem(userId, customItem) {
   const users = adminGetAllUsers();
-  const user = users.find(u => u.id === userId);
+  const user = users.find((u) => u.id === userId);
   if (user) {
-    if (!user.customItems) user.customItems = [];
+    if (!Array.isArray(user.customItems)) user.customItems = [];
     user.customItems.push({
       id: 'item_' + generateId(),
-      date: new Date().toISOString(),
+      date: nowIso(),
       ...customItem
     });
+    user.updatedAt = nowIso();
     dbSet('users', users);
-    return user;
+    cloudSave('users', { id: user.id, customItems: user.customItems, updatedAt: user.updatedAt });
+    return stripSecrets(user);
   }
   return null;
 }
@@ -596,8 +1067,9 @@ export function adminAddProduct(productData) {
 
 export function adminDeleteProduct(productId) {
   let products = getProducts();
-  products = products.filter(p => p.id !== productId);
+  products = products.filter((p) => p.id !== productId);
   dbSet('products', products);
+  cloudDelete('products', productId);
 }
 
 export function adminUpdateProduct(productId, updates) {
@@ -606,13 +1078,14 @@ export function adminUpdateProduct(productId, updates) {
 
 export function adminDeleteDoctor(docId) {
   let docs = getDoctors();
-  docs = docs.filter(d => d.id !== docId);
+  docs = docs.filter((d) => d.id !== docId);
   dbSet('doctors', docs);
+  cloudDelete('doctors', docId);
 }
 
 export function adminAddDoctor(doctor) {
   const docs = getDoctors();
-  const newDoc = { id: 'doc_' + generateId(), rating: 5.0, reviews: 1, ...doctor };
+  const newDoc = { id: 'doc_' + generateId(), rating: 5.0, reviews: 1, ...doctor, updatedAt: nowIso() };
   docs.unshift(newDoc);
   dbSet('doctors', docs);
   cloudSave('doctors', newDoc);
@@ -621,42 +1094,49 @@ export function adminAddDoctor(doctor) {
 
 export function adminDeleteBooking(bookingId) {
   let bookings = getBookings();
-  bookings = bookings.filter(b => b.id !== bookingId);
+  bookings = bookings.filter((b) => b.id !== bookingId);
   dbSet('bookings', bookings);
+  cloudDelete('bookings', bookingId);
 }
 
 export function adminDeleteOrder(orderId) {
   let orders = getOrders();
-  orders = orders.filter(o => o.id !== orderId);
+  orders = orders.filter((o) => o.id !== orderId);
   dbSet('orders', orders);
+  cloudDelete('orders', orderId);
 }
 
 export function adminDeleteLostFound(id) {
   let items = getLostFound();
-  items = items.filter(i => i.id !== id);
+  items = items.filter((i) => i.id !== id);
   dbSet('lostFound', items);
+  cloudDelete('lost_found', id);
 }
 
 export function adminUpdateStrayStatus(id, status) {
   const items = getStrayReports();
-  const item = items.find(i => i.id === id);
+  const item = items.find((i) => i.id === id);
   if (item) {
     item.status = status;
+    item.updatedAt = nowIso();
     dbSet('strayReports', items);
+    cloudSave('stray_reports', { id: item.id, status, updatedAt: item.updatedAt });
     return item;
   }
   return null;
 }
 
-// ==========================================
+// ===========================================================================
 // CART & SHOPPING
-// ==========================================
+// ===========================================================================
 
-export function getCart() { return dbGet('cart') || []; }
+export function getCart() {
+  return dbGet(cartKey()) || [];
+}
 
 export function addToCart(product, qty = 1) {
   const cart = getCart();
-  const existing = cart.find(i => i.id === product.id);
+  const existing = cart.find((i) => i.id === product.id);
   if (existing) {
     existing.quantity += qty;
   } else {
@@ -670,29 +1150,29 @@ export function addToCart(product, qty = 1) {
       quantity: qty
     });
   }
-  dbSet('cart', cart);
+  dbSet(cartKey(), cart);
   return cart;
 }
 
 export function updateCartQty(productId, qty) {
   const cart = getCart();
-  const item = cart.find(i => i.id === productId);
+  const item = cart.find((i) => i.id === productId);
   if (item) {
     item.quantity = Math.max(1, qty);
-    dbSet('cart', cart);
+    dbSet(cartKey(), cart);
   }
   return cart;
 }
 
 export function removeFromCart(productId) {
   let cart = getCart();
-  cart = cart.filter(i => i.id !== productId);
-  dbSet('cart', cart);
+  cart = cart.filter((i) => i.id !== productId);
+  dbSet(cartKey(), cart);
   return cart;
 }
 
 export function clearCart() {
-  dbSet('cart', []);
+  dbSet(cartKey(), []);
 }
 
 export function getCartTotal() {
@@ -703,15 +1183,35 @@ export function getCartCount() {
   return getCart().reduce((sum, item) => sum + item.quantity, 0);
 }
 
-// ==========================================
+/** The single source of truth for order pricing (10% checkout discount). */
+export function calculateOrderTotals(items = getCart()) {
+  const subtotal = items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
+  const discount = Math.round(subtotal * 0.1);
+  const total = subtotal - discount;
+  return { subtotal, discount, total };
+}
+
+// ===========================================================================
 // USER BOOKINGS & ORDERS
-// ==========================================
+// ===========================================================================
 
 export function getBookings() { return dbGet('bookings') || []; }
 
+export function getUserBookings(userId) {
+  if (!userId) return [];
+  return getBookings().filter((b) => b.userId === userId);
+}
+
 export function addBooking(booking) {
   const bookings = getBookings();
-  const newBooking = { id: 'bk_' + generateId(), ...booking, date: new Date().toISOString(), status: 'confirmed' };
+  const newBooking = {
+    id: 'bk_' + generateId(),
+    ...booking,
+    date: booking.date || nowIso().split('T')[0],
+    createdAt: nowIso(),
+    status: 'confirmed',
+    updatedAt: nowIso()
+  };
   bookings.push(newBooking);
   dbSet('bookings', bookings);
   cloudSave('bookings', newBooking);
@@ -720,15 +1220,28 @@ export function addBooking(booking) {
 
 export function getOrders() { return dbGet('orders') || []; }
 
+export function getUserOrders(userId) {
+  if (!userId) return [];
+  return getOrders().filter((o) => o.userId === userId);
+}
+
 export function placeOrder(orderData) {
   const orders = getOrders();
+  const user = getCurrentUser();
+  const items = getCart();
+  const { subtotal, discount, total } = calculateOrderTotals(items);
   const newOrder = {
     id: 'ord_' + generateId(),
     ...orderData,
-    items: getCart(),
-    total: getCartTotal(),
-    date: new Date().toISOString(),
-    status: 'Processing'
+    userId: user?.id || null,
+    name: orderData.name || user?.name || '',
+    items,
+    subtotal,
+    discount,
+    total,
+    date: nowIso(),
+    status: 'Processing',
+    updatedAt: nowIso()
   };
   orders.unshift(newOrder);
   dbSet('orders', orders);
@@ -740,7 +1253,13 @@ export function placeOrder(orderData) {
 // Lost & Found
 export function addLostFound(report) {
   const reports = getLostFound();
-  const newReport = { id: 'lf_' + generateId(), ...report, date: new Date().toISOString().split('T')[0], status: 'active' };
+  const newReport = {
+    id: 'lf_' + generateId(),
+    ...report,
+    date: nowIso().split('T')[0],
+    status: 'active',
+    updatedAt: nowIso()
+  };
   reports.unshift(newReport);
   dbSet('lostFound', reports);
   cloudSave('lost_found', newReport);
@@ -750,7 +1269,13 @@ export function addLostFound(report) {
 // Stray Reports
 export function addStrayReport(report) {
   const reports = getStrayReports();
-  const newReport = { id: 'str_' + generateId(), ...report, date: new Date().toISOString().split('T')[0], status: 'reported' };
+  const newReport = {
+    id: 'str_' + generateId(),
+    ...report,
+    date: nowIso().split('T')[0],
+    status: 'reported',
+    updatedAt: nowIso()
+  };
   reports.unshift(newReport);
   dbSet('strayReports', reports);
   cloudSave('stray_reports', newReport);
@@ -760,7 +1285,7 @@ export function addStrayReport(report) {
 // Vaccinations & Vet Visits
 export function addVaccination(record) {
   const records = getVaccinations();
-  const newRecord = { id: 'vac_' + generateId(), ...record };
+  const newRecord = { id: 'vac_' + generateId(), ...record, updatedAt: nowIso() };
   records.unshift(newRecord);
   dbSet('vaccinations', records);
   cloudSave('vaccinations', newRecord);
@@ -769,7 +1294,7 @@ export function addVaccination(record) {
 
 export function addVetVisit(visit) {
   const visits = getVetVisits();
-  const newVisit = { id: 'vis_' + generateId(), ...visit };
+  const newVisit = { id: 'vis_' + generateId(), ...visit, updatedAt: nowIso() };
   visits.unshift(newVisit);
   dbSet('vetVisits', visits);
   cloudSave('vet_visits', newVisit);
@@ -779,7 +1304,14 @@ export function addVetVisit(visit) {
 // Adoption listing
 export function addAdoptionListing(pet) {
   const listings = getAdoption();
-  const newListing = { id: 'adopt_' + generateId(), ...pet, status: 'available' };
+  const user = getCurrentUser();
+  const newListing = {
+    id: 'adopt_' + generateId(),
+    ...pet,
+    userId: pet.userId || user?.id || null,
+    status: 'available',
+    updatedAt: nowIso()
+  };
   listings.unshift(newListing);
   dbSet('adoption', listings);
   cloudSave('adoption', newListing);

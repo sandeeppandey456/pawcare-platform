@@ -1,7 +1,21 @@
 import './style.css';
-import { initDB, setSelectedCity } from './db.js';
-import { renderNavbar, renderFooter, initNavbarEvents, initToast, updateCartBadge } from './components.js';
-import { registerRoute, startRouter } from './router.js';
+import '@fortawesome/fontawesome-free/css/all.min.css';
+import '@fontsource/inter/300.css';
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import '@fontsource/inter/800.css';
+import '@fontsource/inter/900.css';
+import '@fontsource/outfit/400.css';
+import '@fontsource/outfit/500.css';
+import '@fontsource/outfit/600.css';
+import '@fontsource/outfit/700.css';
+import '@fontsource/outfit/800.css';
+
+import { initDB, setSelectedCity, getCurrentUser, refreshAdminData } from './db.js';
+import { renderNavbar, renderFooter, initNavbarEvents, initToast, updateCartBadge, showToast } from './components.js';
+import { registerRoute, registerNotFound, startRouter, navigate } from './router.js';
 import {
   renderHome,
   renderLogin, initLoginEvents,
@@ -23,20 +37,43 @@ import {
   renderFoodSuppliers,
   renderCremation,
   renderBookings,
-  renderOrders
+  renderOrders,
+  renderNotFound
 } from './pages.js';
-
-// Initialize Database & Notifications
-initDB();
-initToast();
 
 const app = document.getElementById('app');
 
-function renderPage(contentHtml, initEventsFn) {
+const ROUTE_TITLES = {
+  '/': 'Home',
+  '/login': 'Login',
+  '/signup': 'Create Account',
+  '/vendor-signup': 'Become a Vendor',
+  '/vendor': 'Vendor Hub',
+  '/admin': 'Admin Portal',
+  '/shop': 'Shop',
+  '/cart': 'Shopping Cart',
+  '/checkout': 'Checkout',
+  '/order-success': 'Order Confirmed',
+  '/vets': 'Find a Vet',
+  '/adoption': 'Adopt a Pet',
+  '/lost-found': 'Lost & Found',
+  '/boarding': 'Pet Boarding',
+  '/places': 'Pet-Friendly Places',
+  '/health': 'Pet Health Tracker',
+  '/stray-reports': 'Stray Reports',
+  '/food-suppliers': 'Pet Food Suppliers',
+  '/cremation': 'Pet Memorials',
+  '/bookings': 'My Bookings',
+  '/orders': 'My Orders'
+};
+
+function renderPage(contentHtml, initEventsFn, title) {
+  document.title = title ? `${title} | PawCare` : 'PawCare - Your Complete Pet Care Platform';
   window.scrollTo({ top: 0, behavior: 'smooth' });
   app.innerHTML = `
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     ${renderNavbar()}
-    <main id="main-content">
+    <main id="main-content" tabindex="-1">
       ${contentHtml}
     </main>
     ${renderFooter()}
@@ -46,98 +83,91 @@ function renderPage(contentHtml, initEventsFn) {
     initEventsFn();
   }
   updateCartBadge();
+
+  // Move focus to the main landmark so keyboard and screen reader users land
+  // on the new page content after navigation.
+  const main = document.getElementById('main-content');
+  if (main) main.focus({ preventScroll: true });
 }
 
-// Register all application routes
-registerRoute('/', (params) => {
-  renderPage(renderHome(params));
-});
+function page(routePath, renderFn, initFn) {
+  registerRoute(routePath, (params) => {
+    renderPage(renderFn(params), initFn, ROUTE_TITLES[routePath]);
+  });
+}
 
-registerRoute('/login', (params) => {
-  renderPage(renderLogin(params), initLoginEvents);
-});
+async function bootstrap() {
+  // Restore the session before the first render so guards and the navbar see
+  // the correct account on a hard refresh.
+  await initDB();
+  initToast();
 
-registerRoute('/signup', (params) => {
-  renderPage(renderSignup(params), initSignupEvents);
-});
+  // Register all application routes
+  page('/', renderHome);
+  page('/login', renderLogin, initLoginEvents);
+  page('/signup', renderSignup, initSignupEvents);
+  page('/vendor-signup', renderVendorSignup, initVendorSignupEvents);
 
-registerRoute('/vendor-signup', (params) => {
-  renderPage(renderVendorSignup(params), initVendorSignupEvents);
-});
+  registerRoute('/vendor', (params) => {
+    const user = getCurrentUser();
+    if (!user || (user.role !== 'vendor' && user.role !== 'admin')) {
+      showToast('Vendor access required. Please sign in or register as a partner.', 'warning');
+      navigate('/vendor-signup');
+      return;
+    }
+    renderPage(renderVendorDashboard(params), initVendorEvents, ROUTE_TITLES['/vendor']);
+  });
 
-registerRoute('/vendor', (params) => {
-  renderPage(renderVendorDashboard(params), initVendorEvents);
-});
+  registerRoute('/admin', (params) => {
+    const user = getCurrentUser();
+    if (!user || user.role !== 'admin') {
+      showToast('Administrator privileges required.', 'error');
+      navigate('/login');
+      return;
+    }
+    renderPage(renderAdminDashboard(params), () => {
+      initAdminEvents();
+      // Admin uses the vendor product editor modal ("Add Product" / edit listing).
+      initVendorEvents();
+    }, ROUTE_TITLES['/admin']);
 
-registerRoute('/admin', (params) => {
-  renderPage(renderAdminDashboard(params), initAdminEvents);
-});
+    // Refresh the cloud user directory / blocklist for admins, then re-render
+    // once if anything changed (the second pass finds no changes and stops).
+    refreshAdminData().then((changed) => {
+      if (changed && window.location.hash.startsWith('#/admin')) {
+        window.dispatchEvent(new Event('hashchange'));
+      }
+    });
+  });
 
-registerRoute('/shop', (params) => {
-  renderPage(renderShop(params), initShopEvents);
-});
+  page('/shop', renderShop, initShopEvents);
+  page('/cart', renderCart, initCartEvents);
+  page('/checkout', renderCheckout, initCheckoutEvents);
+  page('/order-success', renderOrderSuccess);
+  page('/vets', renderVets, initVetsEvents);
+  page('/adoption', renderAdoption, initAdoptionEvents);
+  page('/lost-found', renderLostFound, initLostFoundEvents);
+  page('/boarding', renderBoarding, initBoardingEvents);
+  page('/places', renderPlaces);
+  page('/health', renderHealth, initHealthEvents);
+  page('/stray-reports', renderStrayReports, initStrayEvents);
+  page('/food-suppliers', renderFoodSuppliers);
+  page('/cremation', renderCremation);
+  page('/bookings', renderBookings);
+  page('/orders', renderOrders);
 
-registerRoute('/cart', (params) => {
-  renderPage(renderCart(params), initCartEvents);
-});
+  registerNotFound(() => {
+    renderPage(renderNotFound(), null, 'Page Not Found');
+  });
 
-registerRoute('/checkout', (params) => {
-  renderPage(renderCheckout(params), initCheckoutEvents);
-});
+  // Re-render when selected city changes
+  window.addEventListener('cityChange', (e) => {
+    setSelectedCity(e.detail);
+    window.dispatchEvent(new Event('hashchange'));
+  });
 
-registerRoute('/order-success', (params) => {
-  renderPage(renderOrderSuccess(params));
-});
+  // Start router
+  startRouter();
+}
 
-registerRoute('/vets', (params) => {
-  renderPage(renderVets(params), initVetsEvents);
-});
-
-registerRoute('/adoption', (params) => {
-  renderPage(renderAdoption(params), initAdoptionEvents);
-});
-
-registerRoute('/lost-found', (params) => {
-  renderPage(renderLostFound(params), initLostFoundEvents);
-});
-
-registerRoute('/boarding', (params) => {
-  renderPage(renderBoarding(params), initBoardingEvents);
-});
-
-registerRoute('/places', (params) => {
-  renderPage(renderPlaces(params));
-});
-
-registerRoute('/health', (params) => {
-  renderPage(renderHealth(params), initHealthEvents);
-});
-
-registerRoute('/stray-reports', (params) => {
-  renderPage(renderStrayReports(params), initStrayEvents);
-});
-
-registerRoute('/food-suppliers', (params) => {
-  renderPage(renderFoodSuppliers(params));
-});
-
-registerRoute('/cremation', (params) => {
-  renderPage(renderCremation(params));
-});
-
-registerRoute('/bookings', (params) => {
-  renderPage(renderBookings(params));
-});
-
-registerRoute('/orders', (params) => {
-  renderPage(renderOrders(params));
-});
-
-// Re-render when selected city changes
-window.addEventListener('cityChange', (e) => {
-  setSelectedCity(e.detail);
-  window.dispatchEvent(new Event('hashchange'));
-});
-
-// Start router
-startRouter();
+bootstrap();

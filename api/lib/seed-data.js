@@ -1,10 +1,8 @@
-export const SEED_USERS = [
-  { id: 'admin1', name: 'Super Admin', email: 'admin@pawcare.com', password: 'admin123', role: 'admin', avatar: 'AD', phone: '9999900000', city: 'Bangalore' },
-  { id: 'vendor1', name: 'PawStyle Studio', email: 'vendor@pawstyle.com', password: 'vendor123', role: 'vendor', avatar: 'PS', storeName: 'PawStyle Wearables & Gear', businessType: 'Wearables & Clothes', gstin: '29ABCDE1234F1Z5', payoutUpi: 'pawstyle@upi', phone: '9888877771', city: 'Bangalore' },
-  { id: 'vendor2', name: "Meera's Kitchen", email: 'meera@kitchen.com', password: 'vendor123', role: 'vendor', avatar: 'MK', storeName: "Meera's Pet Kitchen", businessType: 'Pet Food & Nutrition', gstin: '29XYZAB5678G2Z9', payoutUpi: 'meera@upi', phone: '9888877772', city: 'Bangalore' },
-  { id: 'user1', name: 'Sandeep Kumar', email: 'sandeep@example.com', password: 'password123', role: 'user', avatar: 'SK', phone: '9876543210', city: 'Bangalore' },
-  { id: 'user2', name: 'Priya Sharma', email: 'priya@example.com', password: 'password123', role: 'user', avatar: 'PS', phone: '9876543211', city: 'Mumbai' },
-];
+// NOTE: user accounts are intentionally NOT part of this file.
+// This module is imported by the browser bundle (src/db.js), so it must never
+// contain credentials. Demo accounts live in:
+//   - src/data/demo-users.js   (client, password hashes only)
+//   - api/lib/seed-users.js    (server only, plaintext demo passwords)
 
 export const SEED_DOCTORS = [
   { id: 'doc1', name: 'Dr. Anjali Verma', specialty: 'General Veterinary', hospital: 'PetCare Hospital', city: 'Bangalore', rating: 4.8, reviews: 234, experience: '12 years', available24x7: 1, videoCall: 1, phone: '9988776655', fee: 500, image: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=200&h=200&fit=crop', tags: JSON.stringify(['Dogs', 'Cats', 'Birds']), address: '14th Main, 4th Block, Koramangala, Bangalore', googlePlaceId: 'ChIJG6V...', lat: 12.9352, lng: 77.6245 },

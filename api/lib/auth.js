@@ -1,0 +1,189 @@
+// ==========================================
+// PAWCARE - Server-side authentication helpers
+// ==========================================
+import crypto from 'node:crypto';
+
+const SESSION_COOKIE = 'pawcare_session';
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+// ---------------------------------------------------------------------------
+// Password hashing (scrypt, per-user random salt, constant-time compare)
+// ---------------------------------------------------------------------------
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+
+export function verifyPassword(password, stored) {
+  if (!stored || typeof stored !== 'string') return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hash] = parts;
+  let expected;
+  try {
+    expected = Buffer.from(hash, 'hex');
+  } catch {
+    return false;
+  }
+  if (expected.length === 0) return false;
+  const actual = crypto.scryptSync(String(password), salt, expected.length);
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+// ---------------------------------------------------------------------------
+// Session tokens
+// ---------------------------------------------------------------------------
+
+export function generateToken() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+export function parseCookies(req) {
+  const header = req.headers?.cookie || '';
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function isHttps(req) {
+  return (
+    req.headers?.['x-forwarded-proto'] === 'https' ||
+    process.env.VERCEL_ENV === 'production'
+  );
+}
+
+export function setSessionCookie(req, res, token) {
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`
+  ];
+  if (isHttps(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(req, res) {
+  const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isHttps(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export async function createSession(client, user) {
+  const token = generateToken();
+  const now = Date.now();
+  await client.execute({
+    sql: 'INSERT INTO sessions (token, userId, role, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?)',
+    args: [
+      token,
+      user.id,
+      user.role || 'user',
+      new Date(now).toISOString(),
+      new Date(now + SESSION_TTL_MS).toISOString()
+    ]
+  });
+  return token;
+}
+
+export async function destroySession(client, req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return;
+  await client.execute({ sql: 'DELETE FROM sessions WHERE token = ?', args: [token] });
+}
+
+/**
+ * Returns { token, userId, role } for a valid, unexpired session, or null.
+ */
+export async function getSession(client, req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+
+  const result = await client.execute({
+    sql: 'SELECT token, userId, role, expiresAt FROM sessions WHERE token = ?',
+    args: [token]
+  });
+  const row = result.rows[0];
+  if (!row) return null;
+
+  if (Date.parse(row.expiresAt) < Date.now()) {
+    await client.execute({ sql: 'DELETE FROM sessions WHERE token = ?', args: [token] });
+    return null;
+  }
+
+  return { token: row.token, userId: row.userId, role: row.role };
+}
+
+/**
+ * Load the account for a session and confirm it has not been suspended.
+ */
+export async function getSessionUser(client, req) {
+  const session = await getSession(client, req);
+  if (!session) return null;
+
+  const result = await client.execute({
+    sql: 'SELECT * FROM users WHERE id = ?',
+    args: [session.userId]
+  });
+  const user = result.rows[0];
+  if (!user) return null;
+  if (Number(user.isBlocked) === 1 || user.status === 'blocked') return null;
+
+  return publicUser(user);
+}
+
+/**
+ * Shape a users row for the client: never include password_hash.
+ */
+export function publicUser(row) {
+  if (!row) return null;
+  const { password_hash: _hash, password: _legacy, ...safe } = row;
+  if (typeof safe.customItems === 'string') {
+    try {
+      safe.customItems = JSON.parse(safe.customItems);
+    } catch {
+      safe.customItems = [];
+    }
+  }
+  if (safe.isBlocked !== undefined) safe.isBlocked = Boolean(Number(safe.isBlocked));
+  return safe;
+}
+
+// ---------------------------------------------------------------------------
+// Best-effort login throttling (per warm serverless instance)
+// ---------------------------------------------------------------------------
+
+const attempts = new Map();
+const MAX_ATTEMPTS = 10;
+const WINDOW_MS = 1000 * 60 * 10;
+
+export function isRateLimited(key) {
+  const entry = attempts.get(key);
+  if (!entry) return false;
+  if (Date.now() - entry.first > WINDOW_MS) {
+    attempts.delete(key);
+    return false;
+  }
+  return entry.count >= MAX_ATTEMPTS;
+}
+
+export function recordFailedAttempt(key) {
+  const entry = attempts.get(key);
+  if (!entry || Date.now() - entry.first > WINDOW_MS) {
+    attempts.set(key, { count: 1, first: Date.now() });
+  } else {
+    entry.count += 1;
+  }
+}
+
+export function clearAttempts(key) {
+  attempts.delete(key);
+}

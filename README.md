@@ -1,12 +1,12 @@
 # 🐾 PawCare - Complete All-in-One Pet Care Platform
 
-A full-featured modern pet care web application built from real-world brainstorming notes and user scribbles. Featuring an end-to-end localStorage database, instant reactive routing, glassmorphic UI design, and comprehensive features for every pet parent.
+A full-featured modern pet care web application built from real-world brainstorming notes and user scribbles. Featuring an offline-first localStorage cache, instant reactive hash routing, a glassmorphic UI, and comprehensive features for every pet parent.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fsandeeppandey456%2Fpawcare-platform&env=TURSO_DATABASE_URL,TURSO_AUTH_TOKEN&envDescription=Add%20your%20Turso%20Database%20Credentials&project-name=pawcare-platform)
 
 ---
 
-## 🌟 Key Features Implemented (From Notepad Scribbles)
+## 🌟 Key Features
 
 1. **🩺 Vet Care & Directory (`#/vets`)**
    - Verified veterinarian listings with doctor photo, specialty, experience, rating, consultation fees.
@@ -15,8 +15,7 @@ A full-featured modern pet care web application built from real-world brainstorm
    - Hospital & emergency clinics directory with 24/7 emergency tags and amenities.
 
 2. **🛍️ Pet Accessories & Essentials Shop (`#/shop`)**
-   - Filter by categories: **Accessories**, **Pet Food**, **Medicine**, **Toys**, **Beds**, **Clothing**.
-   - Filter between **Homemade / Small Businesses** and **Big Brands**.
+   - Filter by categories, subcategories, **Homemade / Small Businesses** vs **Big Brands**, price range, and stock.
    - Live search by product title.
    - Instant "Add to Cart" with quantity management and badge counters.
 
@@ -27,54 +26,61 @@ A full-featured modern pet care web application built from real-world brainstorm
    - "List a Pet for Adoption" modal with instant database persistence.
 
 4. **🏡 Pet Boarding & Day Care (`#/boarding`)**
-   - Day care facilities, luxury pet resorts, and homely stays run by individual caretakers (college students, IT professionals).
+   - Day care facilities, luxury pet resorts, and homely stays run by individual caretakers.
    - Filter by **Resort / Facility** vs **Home Stay / Pet Sitter**.
    - Book boarding with check-in, check-out dates, and special pet needs.
 
 5. **🔍 Lost & Found Animals (`#/lost-found`)**
    - Community board for lost and found pets with photos, last seen location, date, description, and reward.
-   - "Report Lost or Found Pet" form with automatic badge status.
 
 6. **🚨 Stray Animal Reports (`#/stray-reports`)**
-   - Community-powered reporting for injured or stray animals.
-   - Status tracking (`Reported`, `In Progress`, `Rescued`) to coordinate shelter response.
+   - Community-powered reporting for injured or stray animals with status tracking.
 
 7. **📍 Pet-Friendly Places & Events (`#/places`)**
-   - Dog-friendly restaurants, cafés, resorts, weekend trails, and annual pet festivals across India (Bangalore, Mumbai, Delhi, Coorg, Ooty, etc.).
-   - Filter by **Café / Restaurant**, **Resort**, or **Festival / Event**.
+   - Dog-friendly restaurants, cafés, resorts, weekend trails, and annual pet festivals across India.
 
 8. **🥗 Fresh Food Suppliers (`#/food-suppliers`)**
-   - Directory of home-cooked meal providers and organic raw food delivery services with weekly subscription options.
+   - Directory of home-cooked meal providers and organic raw food delivery services.
 
 9. **🕊️ Dignified Pet Cremation & Memorials (`#/cremation`)**
-   - Respectful farewell services, private cremation, urn keepsakes, and memorial options with direct helpline numbers.
+   - Respectful farewell services, private cremation, urn keepsakes, and helpline numbers.
 
 10. **📋 Pet Health & Vaccination Tracker (`#/health`)**
-    - Complete medical dashboard: vaccine history with next due date alerts (`Completed`, `Upcoming`).
-    - Past vet visits with diagnoses, prescriptions, weight, temperature, and doctor notes.
-    - "Add Vaccination Record" and "Log Vet Visit" forms.
+    - Vaccine history with next due date alerts and past vet visits with diagnoses, prescriptions, weight, and notes.
 
 11. **🛒 Cart & Multi-Step Checkout (`#/cart`, `#/checkout`)**
-    - Cart summary with item increment/decrement and removal.
-    - 10% instant checkout discount.
-    - Delivery address form + multiple payment options (UPI / QR, Credit/Debit Card, Net Banking, Cash on Delivery).
+    - Per-user cart with quantity controls and removal.
+    - 10% instant checkout discount (computed in one place and stored on the order).
+    - Delivery address form and payment choices (**demo only** — no real payment is processed).
     - Order confirmation screen and order history page (`#/orders`).
 
-12. **🔐 User Authentication & Profiles (`#/login`, `#/signup`)**
-    - Sign in, registration, and logout with automatic session persistence.
-    - Demo credentials provided:
-      - **Email:** `sandeep@example.com`
-      - **Password:** `password123`
-    - User dropdown with quick access to **My Pet Health**, **My Bookings**, and **My Orders**.
+12. **🔐 User Authentication & Profiles (`#/login`, `#/signup`, `#/vendor-signup`)**
+    - Sign in, registration, vendor onboarding, and logout.
+    - Real authentication runs on `/api/auth` (scrypt password hashes + HttpOnly session cookie) when the backend is available; otherwise the app falls back to local hashed demo accounts so the static build keeps working offline.
+    - **Demo accounts** (for local/offline mode and the "Demo Sign-In" modal):
+
+      | Role | Email | Password |
+      | --- | --- | --- |
+      | Administrator | `admin@pawcare.com` | `admin123` |
+      | Vendor | `vendor@pawstyle.com` | `vendor123` |
+      | Vendor | `meera@kitchen.com` | `vendor123` |
+      | Pet parent | `sandeep@example.com` | `password123` |
+      | Pet parent | `priya@example.com` | `password123` |
+
+    - The "Continue with a Demo Account" button and quick role switcher are **not real Google OAuth** — they only sign in to the local demo accounts. Quick role switcher is hidden outside dev mode unless `VITE_DEMO_MODE=true`.
 
 13. **🏙️ Multi-City Location Selector**
-    - Instant city switcher in the header to filter services for Bangalore, Mumbai, Delhi, Hyderabad, Chennai, Pune, etc.
+    - Instant city switcher in the header to filter services.
+
+14. **🛠️ Admin & Vendor Portals (`#/admin`, `#/vendor`)**
+    - Role-guarded dashboards for user management, blocklist, catalog/stock control, orders, bookings, stray reports, and vendor store settings.
+    - Admin account creation does not switch the admin's own session.
 
 ---
 
 ## 🚀 Running Locally
 
-1. Install dependencies (already installed):
+1. Install dependencies:
    ```bash
    npm install
    ```
@@ -85,7 +91,9 @@ A full-featured modern pet care web application built from real-world brainstorm
    ```
    Open `http://localhost:5173/` in your browser.
 
-3. Build production bundle:
+   The Vite dev server serves the static app only. Without `/api` functions it runs in offline/demo mode using localStorage.
+
+3. Build the production bundle:
    ```bash
    npm run build
    ```
@@ -93,29 +101,70 @@ A full-featured modern pet care web application built from real-world brainstorm
 
 ---
 
+## 🔒 Cloud Sync, Security & Environment Variables
+
+The app can run as a pure static SPA (localStorage) or with the optional Vercel serverless API + Turso database:
+
+- `api/auth.js` — signup, vendor signup, login, logout, session restore, admin user creation, optional demo login.
+- `api/data.js` — table API with session auth, role checks, and row-ownership checks. Users are read/written by admins only (or the signed-in user updating their own non-privileged profile fields); password hashes are never returned.
+- `api/setup.js` — one-off schema/seed bootstrap. It is **not** called on page load and only runs when `SETUP_TOKEN` is supplied or while the `users` table is still empty.
+
+Required environment variables for cloud mode (see `.env.example`):
+
+```bash
+TURSO_DATABASE_URL=libsql://...
+TURSO_AUTH_TOKEN=...
+SETUP_TOKEN=...        # optional; protects re-running POST /api/setup
+DEMO_MODE=false        # optional; set true to enable POST /api/auth?action=demo-login
+VITE_DEMO_MODE=false   # optional; shows client demo quick-login buttons in builds
+```
+
+Initialize or migrate the database explicitly:
+
+```bash
+npm run db:setup
+# or, for a deployed instance:
+curl -X POST -H "x-setup-token: $SETUP_TOKEN" https://your-app.vercel.app/api/setup
+```
+
+Notes:
+- Client-side sync keeps a localStorage cache and an offline outbox for failed writes. `users` rows are never bulk-synced to non-admin browsers.
+- Passwords are hashed with scrypt on the server and SHA-256 in local demo mode; plaintext passwords are never stored in the browser.
+
+---
+
+## ✅ Quality Checks
+
+```bash
+npm run lint     # ESLint
+npm test         # Vitest unit tests
+npm run build    # Production build
+npm run check    # lint + test + build
+```
+
+CI runs the same checks on pushes and pull requests (`.github/workflows/ci.yml`).
+
+---
+
 ## 🌐 How to Host for Free & Share Link
 
-The project has been configured with relative asset paths (`base: './'`) in `vite.config.js`, meaning the `dist/` folder can be hosted for free on any platform without breaking routes or images.
+The project uses relative asset paths (`base: './'`) in `vite.config.js`, meaning the `dist/` folder can be hosted for free on any static platform without breaking routes or images. Fonts and icons are bundled locally (no CDN links).
 
 ### Option 1: Netlify Drop (Easiest - Drag & Drop, No Code Needed!)
 1. Run `npm run build` to generate the latest `dist/` folder.
 2. Go to [app.netlify.com/drop](https://app.netlify.com/drop) in your browser.
-3. Drag and drop the `c:\Users\Sandeep\Documents\pet_website\dist` folder onto the page.
-4. Netlify will instantly provide a live URL (e.g. `https://pawcare-demo.netlify.app`) that you can share with anyone for free!
+3. Drag and drop the `dist` folder onto the page.
+4. Netlify will instantly provide a live URL.
 
 ### Option 2: Vercel CLI (1-Command Instant Deploy)
-1. Open PowerShell in `c:\Users\Sandeep\Documents\pet_website` and run:
+1. Open PowerShell in the project folder and run:
    ```bash
    npx vercel
    ```
-2. Follow the 2-step prompt (hit Enter for default settings).
-3. Vercel will give you a live production URL (e.g. `https://pet-website.vercel.app`).
+2. Follow the prompts (hit Enter for defaults). Add `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and optionally `SETUP_TOKEN` in the Vercel project settings to enable cloud sync.
+3. Vercel will give you a live production URL.
 
 ### Option 3: GitHub Pages
-1. Push this repository to your GitHub account:
-   ```bash
-   git remote add origin https://github.com/<your-username>/pawcare-platform.git
-   git branch -M main
-   git push -u origin main
-   ```
-2. In GitHub repository settings -> **Pages** -> Source: Select **GitHub Actions** -> Choose Static HTML / Vite.
+1. Push this repository to your GitHub account.
+2. In GitHub repository settings -> **Pages** -> **Source** -> Select **GitHub Actions** and use a Vite/static deployment workflow.
+3. Because GitHub Pages is static-only, the app runs in offline/demo mode there (cloud sync requires a serverless host such as Vercel).
