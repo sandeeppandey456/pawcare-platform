@@ -17,6 +17,7 @@ import { initDB, setSelectedCity, getCurrentUser, refreshAdminData } from './db.
 import { renderNavbar, renderFooter, initNavbarEvents, initToast, updateCartBadge, showToast } from './components.js';
 import { registerRoute, registerNotFound, startRouter, navigate, getCurrentRoute } from './router.js';
 import { isNativeApp } from './lib/platform.js';
+import { initAnalytics, trackPageView } from './lib/analytics.js';
 import { renderAppShell, initNativeRuntime, syncNativeOnlineBanner } from './native/shell.js';
 import {
   renderAppHome,
@@ -99,6 +100,7 @@ function renderPage(contentHtml, initEventsFn, title) {
   }
 
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  trackPageView(getCurrentRoute());
   app.innerHTML = `
     <a class="skip-link" href="#main-content">Skip to main content</a>
     ${renderNavbar()}
@@ -135,6 +137,8 @@ async function bootstrap() {
     document.documentElement.classList.add('native-app');
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.setAttribute('content', '#5B21B6');
+  } else {
+    initAnalytics();
   }
 
   // Register all application routes
