@@ -1,0 +1,19 @@
+{
+  "name": "pawcare-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Android wrapper for the PawCare web app (same backend, same accounts)",
+  "scripts": {
+    "sync": "cap sync android",
+    "apk": "node scripts/build-apk.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.4",
+    "@capacitor/core": "^7.4.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.4",
+    "pngjs": "^7.0.0"
+  }
+}

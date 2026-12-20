@@ -153,6 +153,25 @@ CI runs the same checks on pushes and pull requests (`.github/workflows/ci.yml`)
 
 ---
 
+## 📱 Android App (APK)
+
+The `mobile/` folder contains a Capacitor Android shell that loads the deployed
+web app, so the APK shares the same backend, database and accounts as the
+website: an account created on the web works in the app with all its history,
+and the other way round.
+
+```bash
+cd mobile
+npm install
+npm run apk        # builds mobile/PawCare-1.0.0.apk
+```
+
+Copy the APK to a phone and open it to install (allow "install unknown apps"
+once). See [`mobile/README.md`](mobile/README.md) for the signing key location
+and configuration details.
+
+---
+
 ## 🌐 How to Host for Free & Share Link
 
 The project uses relative asset paths (`base: './'`) in `vite.config.js`, meaning the `dist/` folder can be hosted for free on any static platform without breaking routes or images. Fonts and icons are bundled locally (no CDN links).

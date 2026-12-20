@@ -3,7 +3,15 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.vercel/**']
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'coverage/**',
+      '.vercel/**',
+      'mobile/node_modules/**',
+      'mobile/android/**',
+      'mobile/www/**'
+    ]
   },
   js.configs.recommended,
   {
@@ -19,7 +27,7 @@ export default [
     }
   },
   {
-    files: ['api/**/*.js', 'scripts/**/*.js', '*.config.js'],
+    files: ['api/**/*.js', 'scripts/**/*.js', 'mobile/scripts/**/*.{js,mjs}', '*.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

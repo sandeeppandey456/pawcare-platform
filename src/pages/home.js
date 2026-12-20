@@ -103,7 +103,7 @@ export function renderHome() {
     </section>
 
     <!-- Featured Pets Section -->
-    <section class="section" style="background: var(--bg-dark); margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-3xl) var(--space-xl);">
+    <section class="section full-bleed">
       <div style="max-width: 1280px; margin: 0 auto;">
         <div class="section-header">
           <div class="section-label"><i class="fas fa-heart" aria-hidden="true"></i> Adopt Don't Shop</div>

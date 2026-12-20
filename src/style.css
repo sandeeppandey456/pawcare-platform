@@ -528,6 +528,11 @@ input, select, textarea {
   align-items: center;
 }
 
+/* Grid items must be allowed to shrink below their min-content width. */
+.hero-content > * {
+  min-width: 0;
+}
+
 .hero-badge {
   display: inline-flex;
   align-items: center;
@@ -574,6 +579,7 @@ input, select, textarea {
 
 .hero-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-md);
   margin-bottom: var(--space-2xl);
   animation: fadeInUp 0.6s ease 0.3s both;
@@ -581,6 +587,7 @@ input, select, textarea {
 
 .hero-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2xl);
   animation: fadeInUp 0.6s ease 0.4s both;
 }
@@ -657,6 +664,14 @@ input, select, textarea {
   padding: var(--space-3xl) var(--space-xl);
   max-width: 1280px;
   margin: 0 auto;
+}
+
+/* Full-width band whose inner content still lines up with the 1280px grid. */
+.section.full-bleed {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: var(--space-xl);
+  background: var(--bg-dark);
 }
 
 .section-header {
@@ -2078,6 +2093,17 @@ select.form-input {
   .cart-item { grid-template-columns: 80px 1fr; }
   .cart-item-actions { grid-column: span 2; }
   .navbar { padding: 0 var(--space-md); }
+  .section.full-bleed { padding-inline: var(--space-md); }
+}
+
+/* Phones: auth links live in the mobile drawer, keep the top bar to
+   brand + cart + account/avatar + hamburger. */
+@media (max-width: 560px) {
+  .navbar .btn-login,
+  .navbar .btn-signup,
+  .navbar .nav-vendor-link { display: none; }
+  .nav-brand-text { font-size: 20px; }
+  .nav-actions { gap: var(--space-xs); }
 }
 
 /* Mobile nav overlay */
@@ -3037,6 +3063,32 @@ button.google-account-item {
   .not-found-code { font-size: 64px; }
   .not-found-card { padding: var(--space-xl); }
   .nav-portal-badge { display: none; }
+}
+
+/* Phone layout for the shop: products first, quick category strip on top,
+   full filter sidebar below the listing. Declared last so it wins over the
+   desktop .shop-sidebar rules earlier in the file. */
+.mobile-filter-bar { display: none; }
+
+@media (max-width: 960px) {
+  .shop-layout {
+    grid-template-columns: 1fr;
+    padding-left: var(--space-md);
+    padding-right: var(--space-md);
+  }
+  .shop-main { order: 1; min-width: 0; }
+  .shop-sidebar { order: 2; position: static; }
+  .mobile-filter-bar {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    margin-bottom: 14px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .mobile-filter-bar::-webkit-scrollbar { display: none; }
+  .mobile-filter-bar .filter-pill { flex: 0 0 auto; white-space: nowrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

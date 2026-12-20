@@ -168,6 +168,17 @@ export function renderShop(params = {}) {
 
       <!-- Main Marketplace Listing Area -->
       <main class="shop-main">
+        <!-- Phone-only quick category strip (sidebar moves below the products) -->
+        <div class="mobile-filter-bar" role="group" aria-label="Shop categories">
+          <button type="button" class="filter-pill ${currentCategory === 'All' ? 'active' : ''}" onclick="window.location.hash='/shop'">All</button>
+          ${Object.entries(CATEGORY_MAP).map(([catKey, catInfo]) => `
+            <button type="button" class="filter-pill ${currentCategory === catKey ? 'active' : ''}" onclick="window.location.hash='${buildShopUrl({ category: catKey, sub: 'All' })}'">${escapeHtml(catInfo.title)}</button>
+          `).join('')}
+          ${currentCategory !== 'All' && CATEGORY_MAP[currentCategory] ? CATEGORY_MAP[currentCategory].subs.map(subName => `
+            <button type="button" class="filter-pill ${currentSub === subName ? 'active' : ''}" onclick="window.location.hash='${buildShopUrl({ category: currentCategory, sub: subName })}'">${escapeHtml(subName)}</button>
+          `).join('') : ''}
+        </div>
+
         <div class="shop-top-controls" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px;">
           <div class="search-input-wrap" style="flex: 1; max-width: 480px;">
             <i class="fas fa-search" aria-hidden="true"></i>
