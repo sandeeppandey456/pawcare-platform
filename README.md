@@ -114,10 +114,17 @@ Required environment variables for cloud mode (see `.env.example`):
 ```bash
 TURSO_DATABASE_URL=libsql://...
 TURSO_AUTH_TOKEN=...
-SETUP_TOKEN=...        # optional; protects re-running POST /api/setup
-DEMO_MODE=false        # optional; set true to enable POST /api/auth?action=demo-login
-VITE_DEMO_MODE=false   # optional; shows client demo quick-login buttons in builds
+SETUP_TOKEN=...          # optional; protects re-running POST /api/setup
+DEMO_MODE=false          # optional; set true to enable POST /api/auth?action=demo-login for everyone
+DEMO_ACCESS_KEY=...      # optional; secret that unlocks demo login for one browser via /#/login?demoKey=...
+VITE_DEMO_MODE=false     # optional; shows client demo quick-login buttons in builds
 ```
+
+Per-browser demo access on a public deployment:
+- Leave `DEMO_MODE` unset/false and set a long random `DEMO_ACCESS_KEY`.
+- Open `https://your-app.vercel.app/#/login?demoKey=<DEMO_ACCESS_KEY>` once in the browser where you want demo login. The server sets an HttpOnly `pawcare_demo` cookie and the demo buttons appear only in that browser.
+- Other visitors do not see demo buttons and cannot sign in with the published demo accounts; they sign up normally.
+- To disable demo mode on a browser, call `POST /api/auth?action=demo-deactivate` or clear the site's cookies.
 
 Initialize or migrate the database explicitly:
 

@@ -25,10 +25,11 @@ const SCHEMA_VERSION = 'v3';
 export function isDemoMode() {
   try {
     if (import.meta.env?.DEV) return true;
-    return import.meta.env?.VITE_DEMO_MODE === 'true';
+    if (import.meta.env?.VITE_DEMO_MODE === 'true') return true;
   } catch {
-    return false;
+    // ignore
   }
+  return dbGet('demoEnabled') === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -773,11 +774,46 @@ export async function logout() {
 }
 
 /**
- * Restore a server session (if any) into the local cache.
+ * Enable demo sign-in for this browser. The server verifies the access key
+ * against DEMO_ACCESS_KEY and stores an HttpOnly cookie; the local flag lets
+ * the UI show the demo buttons.
+ */
+export async function activateDemo(key) {
+  const clean = String(key || '').trim();
+  if (!clean) return { success: false, error: 'Missing demo access key' };
+  const api = await apiAuth('demo-activate', { key: clean });
+  if (!api.reachable) {
+    return { success: false, error: 'Demo activation needs a connection to the PawCare server.' };
+  }
+  if (api.ok && api.data?.success) {
+    dbSet('demoEnabled', true);
+    return { success: true };
+  }
+  return { success: false, error: api.data?.error || 'Could not enable demo mode on this browser.' };
+}
+
+export async function deactivateDemo() {
+  const api = await apiAuth('demo-deactivate', {});
+  if (api.reachable) {
+    if (api.ok && api.data?.success) {
+      dbSet('demoEnabled', Boolean(api.data.demoEnabled));
+      return { success: true };
+    }
+    return { success: false, error: api.data?.error || 'Could not disable demo mode.' };
+  }
+  dbSet('demoEnabled', false);
+  return { success: true };
+}
+
+/**
+ * Restore a server session (if any) and the per-browser demo flag.
  */
 export async function hydrateSession() {
   const api = await apiAuth('me');
   if (!api.reachable) return;
+  if (api.ok) {
+    dbSet('demoEnabled', Boolean(api.data?.demoEnabled));
+  }
   if (api.ok && api.data?.user) {
     dbSet('currentUser', api.data.user);
   } else if (api.ok && !api.data?.user && dbGet('currentUser')) {

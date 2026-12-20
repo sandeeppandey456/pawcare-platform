@@ -1,7 +1,7 @@
 // ==========================================
 // PAWCARE - Login, signup and vendor registration pages
 // ==========================================
-import { navigate } from '../router.js';
+import { navigate, getQueryParams } from '../router.js';
 import { showToast, openGoogleLoginModal } from '../components.js';
 import * as db from '../db.js';
 import { escapeHtml } from '../lib/escape.js';
@@ -47,13 +47,14 @@ export function renderLogin() {
             <p>Login to access your pet care dashboard, vendor hub, or admin panel</p>
           </div>
 
+          ${db.isDemoMode() ? `
           <!-- Demo account chooser (not real Google OAuth) -->
           <button type="button" class="btn-google" id="google-login-btn">
             ${GOOGLE_LOGO}
             Continue with a Demo Account
           </button>
 
-          <div class="auth-divider">or sign in with email</div>
+          <div class="auth-divider">or sign in with email</div>` : ''}
 
           <form id="login-form">
             <div class="form-group">
@@ -97,6 +98,19 @@ export function renderLogin() {
 }
 
 export function initLoginEvents() {
+  // One-time activation link: #/login?demoKey=<DEMO_ACCESS_KEY>
+  const params = getQueryParams();
+  if (params.demoKey) {
+    db.activateDemo(params.demoKey).then((res) => {
+      showToast(
+        res.success ? 'Demo sign-in is now enabled on this browser.' : res.error,
+        res.success ? 'success' : 'error'
+      );
+      history.replaceState(null, '', '#/login');
+      window.dispatchEvent(new Event('hashchange'));
+    });
+  }
+
   document.getElementById('google-login-btn')?.addEventListener('click', () => {
     openGoogleLoginModal();
   });
@@ -161,12 +175,13 @@ export function renderSignup() {
             <p>Join the community of caring pet parents</p>
           </div>
 
+          ${db.isDemoMode() ? `
           <button type="button" class="btn-google" id="google-signup-btn">
             ${GOOGLE_LOGO}
             Continue with a Demo Account
           </button>
 
-          <div class="auth-divider">or create with email</div>
+          <div class="auth-divider">or create with email</div>` : ''}
 
           <form id="signup-form">
             <div class="form-group">

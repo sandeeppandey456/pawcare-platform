@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 
 const SESSION_COOKIE = 'pawcare_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const DEMO_COOKIE = 'pawcare_demo';
+const DEMO_TTL_MS = 1000 * 60 * 60 * 24 * 365; // 1 year
 
 // ---------------------------------------------------------------------------
 // Password hashing (scrypt, per-user random salt, constant-time compare)
@@ -74,6 +76,59 @@ export function setSessionCookie(req, res, token) {
 
 export function clearSessionCookie(req, res) {
   const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isHttps(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+// ---------------------------------------------------------------------------
+// Per-browser demo access
+// ---------------------------------------------------------------------------
+// DEMO_MODE=true enables demo sign-in for every visitor (dev/demo servers).
+// On a public deployment, leave DEMO_MODE unset and configure a secret
+// DEMO_ACCESS_KEY. Visiting the activation link once stores an HttpOnly cookie
+// in that one browser; everyone else still has to sign up normally.
+
+function demoCookieValue(key) {
+  return crypto.createHash('sha256').update('pawcare-demo:' + key).digest('hex');
+}
+
+export function isDemoEnabled(req) {
+  if (process.env.DEMO_MODE === 'true') return true;
+  const key = process.env.DEMO_ACCESS_KEY;
+  if (!key || key.length < 16) return false;
+  const supplied = parseCookies(req)[DEMO_COOKIE];
+  if (!supplied) return false;
+  const expected = demoCookieValue(key);
+  return (
+    supplied.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
+  );
+}
+
+export function verifyDemoAccessKey(key) {
+  const expected = process.env.DEMO_ACCESS_KEY;
+  if (!expected || expected.length < 16) return false;
+  if (typeof key !== 'string' || key.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
+}
+
+export function setDemoCookie(req, res) {
+  const key = process.env.DEMO_ACCESS_KEY;
+  if (!key) return false;
+  const parts = [
+    `${DEMO_COOKIE}=${encodeURIComponent(demoCookieValue(key))}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(DEMO_TTL_MS / 1000)}`
+  ];
+  if (isHttps(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+  return true;
+}
+
+export function clearDemoCookie(req, res) {
+  const parts = [`${DEMO_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
   if (isHttps(req)) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }

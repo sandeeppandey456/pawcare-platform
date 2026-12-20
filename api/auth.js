@@ -11,11 +11,25 @@ import {
   publicUser,
   isRateLimited,
   recordFailedAttempt,
-  clearAttempts
+  clearAttempts,
+  isDemoEnabled,
+  verifyDemoAccessKey,
+  setDemoCookie,
+  clearDemoCookie
 } from './lib/auth.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 6;
+// Public demo accounts (documented in the README). Their email/password login
+// is only accepted on browsers where demo mode is enabled, so regular visitors
+// cannot sign in with the published demo credentials.
+const DEMO_ACCOUNT_EMAILS = new Set([
+  'admin@pawcare.com',
+  'vendor@pawstyle.com',
+  'meera@kitchen.com',
+  'sandeep@example.com',
+  'priya@example.com'
+]);
 
 function badRequest(res, error) {
   return res.status(400).json({ success: false, error });
@@ -74,7 +88,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       if (action !== 'me') return badRequest(res, 'Unsupported action');
       const user = await getSessionUser(client, req);
-      return res.status(200).json({ success: true, user });
+      return res.status(200).json({ success: true, user, demoEnabled: isDemoEnabled(req) });
     }
 
     if (req.method !== 'POST') {
@@ -119,6 +133,10 @@ export default async function handler(req, res) {
       const valid = verifyPassword(password, storedHash);
 
       if (!user || !valid) {
+        recordFailedAttempt(rateKey);
+        return res.status(401).json({ success: false, error: 'Invalid email, Vendor ID, or password' });
+      }
+      if (DEMO_ACCOUNT_EMAILS.has(String(user.email || '').toLowerCase()) && !isDemoEnabled(req)) {
         recordFailedAttempt(rateKey);
         return res.status(401).json({ success: false, error: 'Invalid email, Vendor ID, or password' });
       }
@@ -336,11 +354,42 @@ export default async function handler(req, res) {
     }
 
     // -----------------------------------------------------------------------
-    // POST /api/auth?action=demo-login  (only when DEMO_MODE=true)
+    // POST /api/auth?action=demo-activate  (unlock demo mode for this browser)
+    // -----------------------------------------------------------------------
+    if (action === 'demo-activate') {
+      if (!process.env.DEMO_ACCESS_KEY && process.env.DEMO_MODE !== 'true') {
+        return res.status(403).json({ success: false, error: 'Demo access is not configured on this deployment' });
+      }
+      if (process.env.DEMO_MODE === 'true') {
+        return res.status(200).json({ success: true, demoEnabled: true });
+      }
+      const rateKey = `demo-activate:${req.headers?.['x-forwarded-for'] || 'local'}`;
+      if (isRateLimited(rateKey)) {
+        return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+      }
+      if (!verifyDemoAccessKey(String(body.key ?? ''))) {
+        recordFailedAttempt(rateKey);
+        return res.status(403).json({ success: false, error: 'Invalid demo access key' });
+      }
+      clearAttempts(rateKey);
+      setDemoCookie(req, res);
+      return res.status(200).json({ success: true, demoEnabled: true });
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/auth?action=demo-deactivate  (disable demo mode on this browser)
+    // -----------------------------------------------------------------------
+    if (action === 'demo-deactivate') {
+      clearDemoCookie(req, res);
+      return res.status(200).json({ success: true, demoEnabled: process.env.DEMO_MODE === 'true' });
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/auth?action=demo-login  (DEMO_MODE=true or activated browser)
     // -----------------------------------------------------------------------
     if (action === 'demo-login') {
-      if (process.env.DEMO_MODE !== 'true') {
-        return res.status(403).json({ success: false, error: 'Demo login is disabled' });
+      if (!isDemoEnabled(req)) {
+        return res.status(403).json({ success: false, error: 'Demo login is disabled on this deployment.' });
       }
       const email = String(body.email ?? '').trim().toLowerCase();
       const { rows } = await client.execute({
