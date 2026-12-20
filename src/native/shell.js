@@ -162,8 +162,9 @@ let refreshing = false;
 
 function updateOnlineBanner() {
   const banner = document.getElementById('app-offline-banner');
-  if (!banner) return;
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  document.documentElement.classList.toggle('native-offline', offline);
+  if (!banner) return;
   banner.classList.toggle('show', offline);
 }
 
@@ -216,6 +217,19 @@ export function initNativeRuntime() {
   runtimeReady = true;
 
   updateOnlineBanner();
+
+  // If a remote product/pet image (added later by a vendor or admin) cannot be
+  // loaded while offline, show the bundled paw placeholder instead of a
+  // broken-image icon.
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (img.dataset.fallback === '1') return;
+    const src = img.getAttribute('src') || '';
+    if (!src || src.startsWith('/media/')) return;
+    img.dataset.fallback = '1';
+    img.src = '/media/placeholder.svg';
+  }, true);
 
   window.addEventListener('online', () => {
     updateOnlineBanner();

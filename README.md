@@ -156,15 +156,17 @@ CI runs the same checks on pushes and pull requests (`.github/workflows/ci.yml`)
 
 ## 📱 Android App (APK)
 
-The `mobile/` folder contains a Capacitor Android shell that loads the deployed
-web app, so the APK shares the same backend, database and accounts as the
-website: an account created on the web works in the app with all its history,
-and the other way round.
+The `mobile/` folder contains a Capacitor Android app. The UI, fonts, icons and
+seed images are bundled inside the APK, while live data comes from the hosted
+backend — so the APK shares the same database and accounts as the website: an
+account created on the web works in the app with all its history, and the other
+way round. In the app the interface uses a native-style shell (app bar, bottom
+tabs, sheets, pull-to-refresh) instead of the website navbar/footer.
 
 ```bash
 cd mobile
 npm install
-npm run apk        # builds mobile/PawCare-1.0.0.apk
+npm run apk        # builds the web bundle and mobile/PawCare-1.2.0.apk
 ```
 
 Copy the APK to a phone and open it to install (allow "install unknown apps"

@@ -3,15 +3,12 @@
   "appName": "PawCare",
   "webDir": "www",
   "server": {
-    "url": "https://pawcare-update.vercel.app",
-    "cleartext": false,
     "androidScheme": "https",
-    "errorPath": "index.html",
-    "allowNavigation": ["pawcare-update.vercel.app"]
+    "cleartext": false
   },
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#7C3AED",
+    "backgroundColor": "#5B21B6",
     "webContentsDebuggingEnabled": false
   }
 }

@@ -46,7 +46,7 @@ export function renderVendorDashboard(params = {}) {
   const pendingOrdersCount = myOrders.filter(o => o.status === 'Processing').length;
 
   return `
-    <div class="page-header" style="background: linear-gradient(135deg, rgba(20, 184, 166, 0.15), rgba(245, 158, 11, 0.08));">
+    <div class="page-header vendor-hero" style="background: linear-gradient(135deg, rgba(20, 184, 166, 0.15), rgba(245, 158, 11, 0.08));">
       <div style="display: flex; justify-content: space-between; align-items: center; max-width: 1280px; margin: 0 auto; flex-wrap: wrap; gap: 16px;">
         <div>
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;">

@@ -216,6 +216,12 @@ async function bootstrap() {
     if (document.querySelector('.modal-overlay')) return;
     const active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    // Do not wipe half-filled forms or an in-progress shop search on a
+    // background refresh; those screens pick up fresh data on next visit.
+    const route = getCurrentRoute().split('?')[0].replace(/\/+$/, '') || '/';
+    if (['/login', '/signup', '/vendor-signup', '/checkout', '/vendor', '/admin'].includes(route)) return;
+    const shopSearch = document.getElementById('shop-search');
+    if (shopSearch && shopSearch.value.trim()) return;
     const now = Date.now();
     if (now - lastDataRender < 900) return;
     lastDataRender = now;

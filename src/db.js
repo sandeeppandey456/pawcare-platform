@@ -382,7 +382,24 @@ async function pullTables(pairs) {
  */
 export async function syncUserData() {
   if (!getCurrentUser()) return false;
-  return pullTables(Object.entries(USER_SCOPED_SYNC));
+  const changed = await pullTables(Object.entries(USER_SCOPED_SYNC));
+  if (changed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('pawcare:datasync', { detail: { changed: true } }));
+  }
+  return changed;
+}
+
+/**
+ * After login, refresh the user's rows. The website waits so the next screen
+ * is already populated; the native app navigates immediately and lets the
+ * background sync update the screen when rows arrive.
+ */
+function refreshUserDataAfterLogin() {
+  if (isNativeApp()) {
+    syncUserData();
+    return Promise.resolve();
+  }
+  return syncUserData();
 }
 
 /**
@@ -615,7 +632,7 @@ export async function login(identifier, password) {
       cacheUserForOffline(api.data.user, password);
       dbSet('currentUser', api.data.user);
       mergeGuestCart(api.data.user.id);
-      await syncUserData();
+      await refreshUserDataAfterLogin();
       return { success: true, user: api.data.user };
     }
     return { success: false, error: api.data?.error || 'Invalid email, Vendor ID, or password' };
@@ -668,7 +685,7 @@ export async function googleLogin(account) {
     if (api.ok && api.data?.success) {
       dbSet('currentUser', api.data.user);
       mergeGuestCart(api.data.user.id);
-      await syncUserData();
+      await refreshUserDataAfterLogin();
       return { success: true, user: api.data.user };
     }
     return { success: false, error: api.data?.error || 'Demo account unavailable' };
@@ -724,7 +741,7 @@ export async function signup(userData) {
     if (api.ok && api.data?.success) {
       cacheUserForOffline(api.data.user, password);
       dbSet('currentUser', api.data.user);
-      await syncUserData();
+      await refreshUserDataAfterLogin();
       return { success: true, user: api.data.user };
     }
     return { success: false, error: api.data?.error || 'Could not create account' };
@@ -785,7 +802,7 @@ export async function vendorSignup(vendorData) {
     if (api.ok && api.data?.success) {
       cacheUserForOffline(api.data.user, password);
       dbSet('currentUser', api.data.user);
-      await syncUserData();
+      await refreshUserDataAfterLogin();
       return { success: true, user: api.data.user };
     }
     return { success: false, error: api.data?.error || 'Could not create vendor account' };

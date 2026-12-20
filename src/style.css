@@ -3280,6 +3280,11 @@ html.native-app .skip-link {
   line-height: 1;
 }
 
+.native-app .app-bar-cart .cart-badge:empty,
+.native-app .app-bar-cart .cart-badge[data-count="0"] {
+  display: none;
+}
+
 /* Offline banner */
 .native-app .app-offline-banner {
   position: fixed;
@@ -3300,6 +3305,11 @@ html.native-app .skip-link {
 
 .native-app .app-offline-banner.show {
   transform: translateY(0);
+}
+
+/* Keep page content clear of the offline banner. */
+html.native-app.native-offline .app-content {
+  padding-top: calc(86px + env(safe-area-inset-top, 0px));
 }
 
 /* Main content area */
@@ -4516,8 +4526,24 @@ html.native-app .skip-link {
   width: auto;
   max-width: 100%;
   padding: 11px 16px;
-  border-radius: 999px;
+  border-radius: 16px;
+  border-left-width: 3px;
+  align-items: center;
   animation: appToastIn 0.25s ease, appToastOut 0.25s ease 2.9s forwards;
+}
+
+.native-app .toast-message {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.native-app .toast.success,
+.native-app .toast.error,
+.native-app .toast.info {
+  border-left-width: 0;
 }
 
 @keyframes appToastIn {
@@ -4634,6 +4660,39 @@ html.native-app .skip-link {
   border-radius: 18px;
 }
 
+.native-app .product-image {
+  height: 150px;
+}
+
+.native-app .product-body {
+  padding: 12px;
+}
+
+.native-app .product-title {
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.native-app .product-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.native-app .product-footer .btn {
+  width: 100%;
+  justify-content: center;
+  padding: 9px 10px;
+}
+
+.native-app .product-wishlist {
+  width: 32px;
+  height: 32px;
+  top: 8px;
+  right: 8px;
+}
+
 .native-app .location-bar {
   margin: 0 16px 12px;
   padding: 10px 12px;
@@ -4647,6 +4706,31 @@ html.native-app .skip-link {
 .native-app .portal-header {
   border-radius: 22px;
   padding: 18px;
+}
+
+.native-app .vendor-hero > div {
+  width: 100%;
+  max-width: 100%;
+}
+
+.native-app .vendor-hero h1 {
+  font-size: 23px !important;
+}
+
+.native-app .vendor-hero > div > div:last-child {
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.native-app .vendor-hero .btn {
+  flex: 1 1 140px;
+  justify-content: center;
+  padding: 12px 14px;
+}
+
+.native-app .vendor-hero + div {
+  padding-left: 16px !important;
+  padding-right: 16px !important;
 }
 
 .native-app .section {

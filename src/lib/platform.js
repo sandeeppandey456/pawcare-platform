@@ -10,6 +10,15 @@ export const APP_VERSION = '1.2.0';
 
 const DEFAULT_API_BASE = 'https://pawcare-update.vercel.app';
 
+function isLocalHost() {
+  try {
+    const host = window.location.hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function isNativeApp() {
   if (typeof window === 'undefined') return false;
   try {
@@ -19,6 +28,9 @@ export function isNativeApp() {
   } catch {
     // ignore
   }
+  // `?native=1` is a local testing aid only; never let a crafted link switch
+  // the public website into app mode.
+  if (!isLocalHost()) return false;
   try {
     const flag = new URLSearchParams(window.location.search).get('native');
     if (flag === '1') return true;
@@ -32,18 +44,20 @@ export function isNativeApp() {
 /**
  * Base URL for API requests. Empty on the website (same-origin); the hosted
  * backend in the app. `?apiBase=` / window.__PAWCARE_API_BASE exist for local
- * testing of the native shell.
+ * testing of the native shell (localhost only).
  */
 export function apiBase() {
   if (!isNativeApp()) return '';
-  try {
-    const fromQuery = new URLSearchParams(window.location.search).get('apiBase');
-    if (fromQuery) return String(fromQuery).replace(/\/+$/, '');
-  } catch {
-    // ignore
-  }
-  if (typeof window !== 'undefined' && window.__PAWCARE_API_BASE) {
-    return String(window.__PAWCARE_API_BASE).replace(/\/+$/, '');
+  if (isLocalHost()) {
+    try {
+      const fromQuery = new URLSearchParams(window.location.search).get('apiBase');
+      if (fromQuery) return String(fromQuery).replace(/\/+$/, '');
+    } catch {
+      // ignore
+    }
+    if (typeof window !== 'undefined' && window.__PAWCARE_API_BASE) {
+      return String(window.__PAWCARE_API_BASE).replace(/\/+$/, '');
+    }
   }
   return DEFAULT_API_BASE;
 }
