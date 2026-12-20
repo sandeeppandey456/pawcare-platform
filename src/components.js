@@ -4,7 +4,19 @@
 // Google Reviews, and Demo Sign-In Modals
 // ==========================================
 
-import { getCurrentUser, logout, getCartCount, getCities, getSelectedCity, getGoogleReviews, addGoogleReview, googleLogin } from './db.js';
+import {
+  getCurrentUser,
+  logout,
+  getCartCount,
+  getCities,
+  getSelectedCity,
+  getGoogleReviews,
+  addGoogleReview,
+  googleLogin,
+  isDemoMode,
+  activateDemo,
+  deactivateDemo
+} from './db.js';
 import { navigate, getCurrentRoute } from './router.js';
 import { escapeHtml, jsArg, safeUrl, cssToken } from './lib/escape.js';
 
@@ -308,6 +320,58 @@ export function initNavbarEvents() {
       }
     }, { signal });
   }
+
+  // Hidden demo unlock: long-press the PawCare logo (navbar or auth card) for
+  // ~0.75s to open the demo access key dialog. A normal tap still navigates.
+  const brandSelector = '.nav-brand';
+  const LONG_PRESS_MS = 750;
+  let pressTimer = null;
+  let pressStart = null;
+  let suppressBrandClickUntil = 0;
+
+  const cancelPress = () => {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+    pressStart = null;
+  };
+
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const brand = e.target instanceof Element ? e.target.closest(brandSelector) : null;
+    if (!brand) return;
+    cancelPress();
+    pressStart = { x: e.clientX, y: e.clientY };
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      pressStart = null;
+      suppressBrandClickUntil = Date.now() + 700;
+      openDemoKeyModal();
+    }, LONG_PRESS_MS);
+  }, { signal });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!pressStart) return;
+    if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 14) cancelPress();
+  }, { signal });
+
+  document.addEventListener('pointerup', cancelPress, { signal });
+  document.addEventListener('pointercancel', cancelPress, { signal });
+
+  // Swallow the click that follows a long press so the logo does not navigate.
+  document.addEventListener('click', (e) => {
+    if (Date.now() >= suppressBrandClickUntil) return;
+    const brand = e.target instanceof Element ? e.target.closest(brandSelector) : null;
+    if (!brand) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressBrandClickUntil = 0;
+  }, { capture: true, signal });
+
+  // Suppress the mobile link context menu while holding the logo.
+  document.addEventListener('contextmenu', (e) => {
+    const brand = e.target instanceof Element ? e.target.closest(brandSelector) : null;
+    if (brand) e.preventDefault();
+  }, { signal });
 }
 
 // ==========================================
@@ -597,6 +661,104 @@ export function openGoogleLoginModal() {
     role: 'admin',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&h=80&fit=crop'
   });
+}
+
+// ==========================================
+// HIDDEN DEMO ACCESS DIALOG (long-press the PawCare logo)
+// ==========================================
+
+export function openDemoKeyModal() {
+  if (document.getElementById('demo-key-form')) return;
+  const alreadyEnabled = isDemoMode();
+
+  const modal = showModal('Demo Access', `
+    <form id="demo-key-form" novalidate>
+      <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">
+        Enter the demo access key to unlock the demo accounts on this device only.
+        Everyone else still has to sign up normally.
+      </p>
+
+      ${alreadyEnabled ? `
+        <div style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: rgba(20, 184, 166, 0.12); border: 1px solid rgba(20, 184, 166, 0.3); color: #2DD4BF; font-size: 13px; font-weight: 600; margin-bottom: 16px;">
+          <i class="fas fa-circle-check" aria-hidden="true"></i>
+          Demo sign-in is already enabled on this device.
+        </div>
+      ` : ''}
+
+      <div class="form-group">
+        <label class="form-label" for="demo-key-input">Demo access key</label>
+        <input type="password" class="form-input" id="demo-key-input" placeholder="Enter demo access key"
+               autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      </div>
+
+      <div id="demo-key-error" role="alert" style="display: none; color: #FB7185; font-size: 13px; margin-bottom: 12px;"></div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: center; margin-top: 8px;">
+        ${alreadyEnabled ? `
+          <button type="button" class="btn btn-outline btn-sm" id="demo-key-disable-btn" style="margin-right: auto;">
+            <i class="fas fa-lock" aria-hidden="true"></i> Turn off demo mode
+          </button>
+        ` : ''}
+        <button type="button" class="btn btn-outline" onclick="window.closeActiveModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="demo-key-submit">
+          <i class="fas fa-unlock" aria-hidden="true"></i> Unlock Demo
+        </button>
+      </div>
+    </form>
+  `);
+
+  const form = modal.overlay.querySelector('#demo-key-form');
+  const input = modal.overlay.querySelector('#demo-key-input');
+  const errorBox = modal.overlay.querySelector('#demo-key-error');
+  const submitBtn = modal.overlay.querySelector('#demo-key-submit');
+
+  const showError = (message) => {
+    errorBox.textContent = message || '';
+    errorBox.style.display = message ? 'block' : 'none';
+  };
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = input.value.trim();
+    if (!key) {
+      showError('Please enter the demo access key.');
+      input.focus();
+      return;
+    }
+    showError('');
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Checking…';
+    const res = await activateDemo(key);
+    submitBtn.disabled = false;
+    submitBtn.innerHTML = '<i class="fas fa-unlock" aria-hidden="true"></i> Unlock Demo';
+
+    if (!res.success) {
+      showError(res.error || 'Could not enable demo mode.');
+      input.select?.();
+      return;
+    }
+
+    modal.close();
+    showToast('Demo accounts unlocked on this device. 🎉', 'success');
+    if (!getCurrentUser() && getCurrentRoute() !== '/login') {
+      navigate('/login');
+    } else {
+      window.dispatchEvent(new Event('hashchange'));
+    }
+  });
+
+  modal.overlay.querySelector('#demo-key-disable-btn')?.addEventListener('click', async () => {
+    const res = await deactivateDemo();
+    if (!res.success) {
+      showError(res.error || 'Could not turn off demo mode.');
+      return;
+    }
+    modal.close();
+    showToast('Demo mode turned off on this device.', 'info');
+    window.dispatchEvent(new Event('hashchange'));
+  });
+
+  input?.focus();
 }
 
 // ==========================================

@@ -40,6 +40,23 @@ node scripts/make-assets.mjs
 The APK is signed with a local release key, so it installs fine over USB or by
 sideloading. It is not published to the Play Store.
 
+## Demo accounts inside the app
+
+Demo sign-in is locked on public deployments. To unlock the demo accounts on
+one phone without exposing them to everyone:
+
+1. Open the app and **press and hold the PawCare logo** (the paw icon / wordmark
+   in the top bar, or the logo on the Login page) for about 0.75 seconds.
+2. A hidden **Demo Access** dialog opens. Enter the `DEMO_ACCESS_KEY` configured
+   on the Vercel deployment and tap **Unlock Demo**.
+3. The app navigates to Login, where **Continue with a Demo Account** and the
+   Admin / Vendor / Pet Parent quick-login buttons are now visible.
+4. Holding the logo again lets you turn demo mode off on that device.
+
+The key is verified by the server (`POST /api/auth?action=demo-activate`) and
+stored as an HttpOnly `pawcare_demo` cookie in the app's WebView; nothing is
+hard-coded in the APK.
+
 ## Signing key
 
 `android/keystore.properties` and `android/pawcare-release.jks` are gitignored.

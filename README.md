@@ -124,6 +124,7 @@ Per-browser demo access on a public deployment:
 - Leave `DEMO_MODE` unset/false and set a long random `DEMO_ACCESS_KEY`.
 - Open `https://your-app.vercel.app/#/login?demoKey=<DEMO_ACCESS_KEY>` once in the browser where you want demo login. The server sets an HttpOnly `pawcare_demo` cookie and the demo buttons appear only in that browser.
 - Other visitors do not see demo buttons and cannot sign in with the published demo accounts; they sign up normally.
+- **Hidden unlock (works in the Android app and any browser):** press and hold the **PawCare logo** (navbar or login card) for about 0.75 s. A **Demo Access** dialog opens where you can type the `DEMO_ACCESS_KEY`. After unlocking, the login page shows the demo account buttons on that device only. Long-press the logo again to turn demo mode off.
 - To disable demo mode on a browser, call `POST /api/auth?action=demo-deactivate` or clear the site's cookies.
 
 Initialize or migrate the database explicitly:

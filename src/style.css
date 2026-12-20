@@ -144,6 +144,13 @@ input, select, textarea {
   align-items: center;
   gap: var(--space-sm);
   cursor: pointer;
+  /* The logo is also a hidden long-press target (demo unlock): stop the
+     browser from selecting text or opening a link menu while holding it. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .nav-brand-icon {
