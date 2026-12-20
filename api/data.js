@@ -8,6 +8,7 @@ import {
   ensureSchema
 } from './lib/schema.js';
 import { getSessionUser, publicUser, hashPassword } from './lib/auth.js';
+import { applyCors } from './lib/cors.js';
 
 // Tables that only administrators may modify through this endpoint.
 const ADMIN_WRITE_TABLES = ['doctors', 'hospitals', 'places', 'food_suppliers', 'cremation', 'boarding', 'users', 'blocked_list'];
@@ -104,8 +105,10 @@ function canModifyRow(table, user, existingRow) {
 }
 
 export default async function handler(req, res) {
-  // Same-origin only: no wildcard CORS header.
+  // Same-origin cookie auth for the website; bearer-token auth for the
+  // allow-listed Capacitor app origin.
   res.setHeader('Cache-Control', 'no-store');
+  applyCors(req, res);
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   const client = getTursoClient();

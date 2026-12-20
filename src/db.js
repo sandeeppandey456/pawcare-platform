@@ -15,6 +15,7 @@
 import * as seed from '../api/lib/seed-data.js';
 import { DEMO_USERS } from './data/demo-users.js';
 import { hashPassword } from './lib/hash.js';
+import { apiBase, isNativeApp } from './lib/platform.js';
 
 const DB_PREFIX = 'pawcare_';
 const SCHEMA_VERSION = 'v3';
@@ -174,6 +175,48 @@ export async function initDB() {
 }
 
 // ===========================================================================
+// API TRANSPORT (website: same-origin cookies, app: bearer token)
+// ===========================================================================
+const SESSION_TOKEN_KEY = 'sessionToken';
+const DEMO_TOKEN_KEY = 'demoToken';
+
+function readToken(key) {
+  const value = dbGet(key);
+  return typeof value === 'string' && value ? value : null;
+}
+
+function storeToken(key, value) {
+  try {
+    if (value) dbSet(key, value);
+    else localStorage.removeItem(DB_PREFIX + key);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function apiFetch(path, options = {}) {
+  const native = isNativeApp();
+  const headers = { ...(options.headers || {}) };
+  if (native) {
+    headers['X-PawCare-Client'] = 'native';
+    const sessionToken = readToken(SESSION_TOKEN_KEY);
+    if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+    const demoToken = readToken(DEMO_TOKEN_KEY);
+    if (demoToken) headers['X-PawCare-Demo'] = demoToken;
+  }
+  let signal = options.signal;
+  if (!signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    signal = AbortSignal.timeout(12000);
+  }
+  return fetch(`${apiBase()}${path}`, {
+    ...options,
+    headers,
+    signal,
+    credentials: native ? 'omit' : 'include'
+  });
+}
+
+// ===========================================================================
 // API TRANSPORT + OFFLINE OUTBOX
 // ===========================================================================
 
@@ -200,9 +243,8 @@ function enqueueOutbox(op) {
  */
 async function sendSave(table, data) {
   try {
-    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}`, {
+    const res = await apiFetch(`/api/data?table=${encodeURIComponent(table)}`, {
       method: 'POST',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
@@ -214,9 +256,8 @@ async function sendSave(table, data) {
 
 async function sendDelete(table, id) {
   try {
-    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}&id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'include'
+    const res = await apiFetch(`/api/data?table=${encodeURIComponent(table)}&id=${encodeURIComponent(id)}`, {
+      method: 'DELETE'
     });
     return res.ok || (res.status >= 400 && res.status < 500);
   } catch {
@@ -310,12 +351,12 @@ const USER_SCOPED_SYNC = {
 
 async function fetchTableRows(table) {
   try {
-    const res = await fetch(`/api/data?table=${encodeURIComponent(table)}`, { credentials: 'include' });
+    const res = await apiFetch(`/api/data?table=${encodeURIComponent(table)}`);
     if (!res.ok) return null;
     const rows = await res.json();
     return Array.isArray(rows) ? rows : null;
   } catch {
-    // offline — keep local cache
+    // offline - keep local cache
     return null;
   }
 }
@@ -373,12 +414,37 @@ export async function refreshAdminData() {
   return changed;
 }
 
+/**
+ * Pull fresh catalog + user rows from the backend. Used by pull-to-refresh,
+ * app resume and the periodic background sync. Dispatches `pawcare:datasync`
+ * when anything changed so the active screen can re-render with new entries.
+ */
+export async function refreshAllData() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { changed: false, offline: true };
+  }
+  await flushOutbox();
+  let changed = await pullTables(Object.entries(SYNC_TABLES));
+  if (getCurrentUser()) {
+    if (await pullTables(Object.entries(USER_SCOPED_SYNC))) changed = true;
+    if (getCurrentUser()?.role === 'admin' && (await refreshAdminData())) changed = true;
+  }
+  if (changed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('pawcare:datasync', { detail: { changed: true } }));
+  }
+  return { changed, offline: false };
+}
+
 async function syncWithCloud() {
   // Never bootstrap the schema from a page load. Setup is an explicit,
   // admin/token-gated operation (npm run db:setup or POST /api/setup).
   const pairs = Object.entries(SYNC_TABLES);
   if (getCurrentUser()) pairs.push(...Object.entries(USER_SCOPED_SYNC));
-  await pullTables(pairs);
+  const changed = await pullTables(pairs);
+  if (changed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('pawcare:datasync', { detail: { changed: true } }));
+  }
+  return changed;
 }
 
 // ===========================================================================
@@ -485,9 +551,8 @@ function matchesIdentifier(user, cleanId) {
  */
 async function apiAuth(action, body) {
   try {
-    const res = await fetch(`/api/auth?action=${encodeURIComponent(action)}`, {
+    const res = await apiFetch(`/api/auth?action=${encodeURIComponent(action)}`, {
       method: body === undefined ? 'GET' : 'POST',
-      credentials: 'include',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
@@ -497,6 +562,13 @@ async function apiAuth(action, body) {
       data = await res.json();
     } catch {
       data = null;
+    }
+
+    if (res.ok && data) {
+      if (typeof data.token === 'string' && data.token) storeToken(SESSION_TOKEN_KEY, data.token);
+      if (typeof data.demoToken === 'string' && data.demoToken) storeToken(DEMO_TOKEN_KEY, data.demoToken);
+      if (action === 'logout') storeToken(SESSION_TOKEN_KEY, null);
+      if (action === 'demo-deactivate') storeToken(DEMO_TOKEN_KEY, null);
     }
 
     const noBackend = res.status === 404 || res.status === 405 || res.status === 501 || res.status === 503 || data === null;
@@ -764,10 +836,11 @@ export async function vendorSignup(vendorData) {
 
 export async function logout() {
   try {
-    await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'include' });
+    await apiAuth('logout', {});
   } catch {
-    // offline — just clear local session
+    // offline - just clear local session
   }
+  storeToken(SESSION_TOKEN_KEY, null);
   try {
     localStorage.removeItem(DB_PREFIX + 'currentUser');
   } catch { /* ignore */ }
@@ -797,11 +870,13 @@ export async function deactivateDemo() {
   if (api.reachable) {
     if (api.ok && api.data?.success) {
       dbSet('demoEnabled', Boolean(api.data.demoEnabled));
+      storeToken(DEMO_TOKEN_KEY, null);
       return { success: true };
     }
     return { success: false, error: api.data?.error || 'Could not disable demo mode.' };
   }
   dbSet('demoEnabled', false);
+  storeToken(DEMO_TOKEN_KEY, null);
   return { success: true };
 }
 
@@ -813,12 +888,16 @@ export async function hydrateSession() {
   if (!api.reachable) return;
   if (api.ok) {
     dbSet('demoEnabled', Boolean(api.data?.demoEnabled));
+    if (!api.data?.demoEnabled) storeToken(DEMO_TOKEN_KEY, null);
   }
   if (api.ok && api.data?.user) {
     dbSet('currentUser', api.data.user);
-  } else if (api.ok && !api.data?.user && dbGet('currentUser')) {
-    // Server is authoritative and the session is gone/expired.
-    try { localStorage.removeItem(DB_PREFIX + 'currentUser'); } catch { /* ignore */ }
+  } else if (api.ok && !api.data?.user) {
+    storeToken(SESSION_TOKEN_KEY, null);
+    if (dbGet('currentUser')) {
+      // Server is authoritative and the session is gone/expired.
+      try { localStorage.removeItem(DB_PREFIX + 'currentUser'); } catch { /* ignore */ }
+    }
   }
 }
 

@@ -66,6 +66,26 @@ export function parseCookies(req) {
   return out;
 }
 
+/**
+ * The native app authenticates with `Authorization: Bearer <token>` because
+ * cross-origin cookies are unreliable inside a WebView. The website keeps
+ * using the HttpOnly cookie. Bearer wins when both are present.
+ */
+export function getRequestToken(req) {
+  const header = String(req.headers?.authorization || '').trim();
+  const match = /^Bearer\s+([A-Za-z0-9_-]{16,128})$/i.exec(header);
+  if (match) return match[1];
+  return parseCookies(req)[SESSION_COOKIE] || null;
+}
+
+/**
+ * The native app asks for the raw session token in the JSON response by
+ * sending this header. Websites never receive it, keeping the cookie HttpOnly.
+ */
+export function wantsAppToken(req) {
+  return String(req.headers?.['x-pawcare-client'] || '').toLowerCase() === 'native';
+}
+
 function isHttps(req) {
   return (
     req.headers?.['x-forwarded-proto'] === 'https' ||
@@ -107,13 +127,25 @@ export function isDemoEnabled(req) {
   if (process.env.DEMO_MODE === 'true') return true;
   const key = process.env.DEMO_ACCESS_KEY;
   if (!key || key.length < 16) return false;
-  const supplied = parseCookies(req)[DEMO_COOKIE];
+  const headerValue = req.headers?.['x-pawcare-demo'];
+  const supplied = (typeof headerValue === 'string' && headerValue.trim()) || parseCookies(req)[DEMO_COOKIE];
   if (!supplied) return false;
   const expected = demoCookieValue(key);
   return (
     supplied.length === expected.length &&
     crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
   );
+}
+
+/**
+ * Token the native app can store and send as `X-PawCare-Demo`. It is the same
+ * value as the HttpOnly demo cookie (derived from the secret key), so it can
+ * only be obtained by activating with DEMO_ACCESS_KEY first.
+ */
+export function currentDemoToken() {
+  const key = process.env.DEMO_ACCESS_KEY;
+  if (!key || key.length < 16) return null;
+  return demoCookieValue(key);
 }
 
 export function verifyDemoAccessKey(key) {
@@ -161,7 +193,7 @@ export async function createSession(client, user) {
 }
 
 export async function destroySession(client, req) {
-  const token = parseCookies(req)[SESSION_COOKIE];
+  const token = getRequestToken(req);
   if (!token) return;
   await client.execute({ sql: 'DELETE FROM sessions WHERE token = ?', args: [token] });
 }
@@ -170,7 +202,7 @@ export async function destroySession(client, req) {
  * Returns { token, userId, role } for a valid, unexpired session, or null.
  */
 export async function getSession(client, req) {
-  const token = parseCookies(req)[SESSION_COOKIE];
+  const token = getRequestToken(req);
   if (!token) return null;
 
   const result = await client.execute({

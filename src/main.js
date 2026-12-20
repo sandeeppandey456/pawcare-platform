@@ -15,7 +15,17 @@ import '@fontsource/outfit/800.css';
 
 import { initDB, setSelectedCity, getCurrentUser, refreshAdminData } from './db.js';
 import { renderNavbar, renderFooter, initNavbarEvents, initToast, updateCartBadge, showToast } from './components.js';
-import { registerRoute, registerNotFound, startRouter, navigate } from './router.js';
+import { registerRoute, registerNotFound, startRouter, navigate, getCurrentRoute } from './router.js';
+import { isNativeApp } from './lib/platform.js';
+import { renderAppShell, initNativeRuntime, syncNativeOnlineBanner } from './native/shell.js';
+import {
+  renderAppHome,
+  initAppHomeEvents,
+  renderAppServices,
+  renderAppActivity,
+  renderAppAccount,
+  initAppAccountEvents
+} from './native/pages.js';
 import {
   renderHome,
   renderLogin, initLoginEvents,
@@ -64,11 +74,30 @@ const ROUTE_TITLES = {
   '/food-suppliers': 'Pet Food Suppliers',
   '/cremation': 'Pet Memorials',
   '/bookings': 'My Bookings',
-  '/orders': 'My Orders'
+  '/orders': 'My Orders',
+  '/services': 'Services',
+  '/activity': 'Activity',
+  '/account': 'Account'
 };
 
+const NATIVE = isNativeApp();
+
 function renderPage(contentHtml, initEventsFn, title) {
-  document.title = title ? `${title} | PawCare` : 'PawCare - Your Complete Pet Care Platform';
+  document.title = title ? `${title} | PawCare` : 'PawCare';
+
+  if (NATIVE) {
+    const route = getCurrentRoute();
+    app.innerHTML = renderAppShell({ contentHtml, route, title });
+    window.scrollTo(0, 0);
+    initNavbarEvents();
+    if (typeof initEventsFn === 'function') {
+      initEventsFn();
+    }
+    updateCartBadge();
+    syncNativeOnlineBanner();
+    return;
+  }
+
   window.scrollTo({ top: 0, behavior: 'smooth' });
   app.innerHTML = `
     <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -102,8 +131,21 @@ async function bootstrap() {
   await initDB();
   initToast();
 
+  if (NATIVE) {
+    document.documentElement.classList.add('native-app');
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute('content', '#5B21B6');
+  }
+
   // Register all application routes
-  page('/', renderHome);
+  if (NATIVE) {
+    page('/', renderAppHome, initAppHomeEvents);
+    page('/services', renderAppServices);
+    page('/activity', renderAppActivity);
+    page('/account', renderAppAccount, initAppAccountEvents);
+  } else {
+    page('/', renderHome);
+  }
   page('/login', renderLogin, initLoginEvents);
   page('/signup', renderSignup, initSignupEvents);
   page('/vendor-signup', renderVendorSignup, initVendorSignupEvents);
@@ -165,6 +207,22 @@ async function bootstrap() {
     setSelectedCity(e.detail);
     window.dispatchEvent(new Event('hashchange'));
   });
+
+  // When background sync brings in new backend entries, refresh the current
+  // native screen (unless the user is typing or has a dialog open).
+  let lastDataRender = 0;
+  window.addEventListener('pawcare:datasync', () => {
+    if (!NATIVE) return;
+    if (document.querySelector('.modal-overlay')) return;
+    const active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    const now = Date.now();
+    if (now - lastDataRender < 900) return;
+    lastDataRender = now;
+    window.dispatchEvent(new Event('hashchange'));
+  });
+
+  if (NATIVE) initNativeRuntime();
 
   // Start router
   startRouter();

@@ -4,6 +4,8 @@
 // query string) must pass through one of these before it is placed in HTML.
 // ==========================================
 
+import { MEDIA_MAP } from './media-map.js';
+
 const HTML_ESCAPES = {
   '&': '&amp;',
   '<': '&lt;',
@@ -40,6 +42,8 @@ export function jsArg(value) {
 export function safeUrl(url, fallback = '') {
   if (!url) return escapeHtml(fallback);
   const trimmed = String(url).trim();
+  // Seed/demo images are bundled with the app so they render offline.
+  if (MEDIA_MAP[trimmed]) return escapeHtml(MEDIA_MAP[trimmed]);
   if (/^(https?:\/\/|\/\/|\/|\.{1,2}\/|#)/i.test(trimmed)) {
     return escapeHtml(trimmed);
   }

@@ -16,8 +16,11 @@ import {
   isDemoEnabled,
   verifyDemoAccessKey,
   setDemoCookie,
-  clearDemoCookie
+  clearDemoCookie,
+  wantsAppToken,
+  currentDemoToken
 } from './lib/auth.js';
+import { applyCors } from './lib/cors.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 6;
@@ -68,9 +71,10 @@ function initials(name) {
 }
 
 export default async function handler(req, res) {
-  // Same-origin only: no Access-Control-Allow-Origin header is sent, so other
-  // sites cannot call this endpoint from a browser.
+  // Website requests are same-origin (cookie auth). The native app WebView is
+  // allow-listed for bearer-token auth.
   res.setHeader('Cache-Control', 'no-store');
+  applyCors(req, res);
 
   if (req.method === 'OPTIONS') return res.status(204).end();
 
@@ -168,7 +172,9 @@ export default async function handler(req, res) {
 
       const token = await createSession(client, user);
       setSessionCookie(req, res, token);
-      return res.status(200).json({ success: true, user: publicUser(user) });
+      const payload = { success: true, user: publicUser(user) };
+      if (wantsAppToken(req)) payload.token = token;
+      return res.status(200).json(payload);
     }
 
     // -----------------------------------------------------------------------
@@ -227,7 +233,9 @@ export default async function handler(req, res) {
 
       const token = await createSession(client, record);
       setSessionCookie(req, res, token);
-      return res.status(201).json({ success: true, user: publicUser(record) });
+      const payload = { success: true, user: publicUser(record) };
+      if (wantsAppToken(req)) payload.token = token;
+      return res.status(201).json(payload);
     }
 
     // -----------------------------------------------------------------------
@@ -295,7 +303,9 @@ export default async function handler(req, res) {
 
       const token = await createSession(client, record);
       setSessionCookie(req, res, token);
-      return res.status(201).json({ success: true, user: publicUser(record) });
+      const payload = { success: true, user: publicUser(record) };
+      if (wantsAppToken(req)) payload.token = token;
+      return res.status(201).json(payload);
     }
 
     // -----------------------------------------------------------------------
@@ -375,7 +385,9 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'Demo access is not configured on this deployment' });
       }
       if (process.env.DEMO_MODE === 'true') {
-        return res.status(200).json({ success: true, demoEnabled: true });
+        const payload = { success: true, demoEnabled: true };
+        if (wantsAppToken(req)) payload.demoToken = null;
+        return res.status(200).json(payload);
       }
       const rateKey = `demo-activate:${req.headers?.['x-forwarded-for'] || 'local'}`;
       if (isRateLimited(rateKey)) {
@@ -387,7 +399,9 @@ export default async function handler(req, res) {
       }
       clearAttempts(rateKey);
       setDemoCookie(req, res);
-      return res.status(200).json({ success: true, demoEnabled: true });
+      const payload = { success: true, demoEnabled: true };
+      if (wantsAppToken(req)) payload.demoToken = currentDemoToken();
+      return res.status(200).json(payload);
     }
 
     // -----------------------------------------------------------------------
@@ -419,7 +433,9 @@ export default async function handler(req, res) {
       }
       const token = await createSession(client, user);
       setSessionCookie(req, res, token);
-      return res.status(200).json({ success: true, user: publicUser(user) });
+      const payload = { success: true, user: publicUser(user) };
+      if (wantsAppToken(req)) payload.token = token;
+      return res.status(200).json(payload);
     }
 
     return badRequest(res, 'Invalid auth action');

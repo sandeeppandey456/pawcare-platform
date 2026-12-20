@@ -13,6 +13,7 @@ export function renderShop(params = {}) {
   const currentSellerType = params.sellerType || 'All';
   const currentPriceRange = params.price || 'All';
   const inStockOnly = params.stock === '1';
+  const searchQuery = String(params.q || '').trim();
 
   // Subsections mapping
   const CATEGORY_MAP = {
@@ -62,6 +63,13 @@ export function renderShop(params = {}) {
   } else if (currentPriceRange === 'above3000') {
     filtered = filtered.filter(p => p.price > 3000);
   }
+  if (searchQuery) {
+    const q = searchQuery.toLowerCase();
+    filtered = filtered.filter(p =>
+      [p.name, p.category, p.subcategory, p.seller, p.description, p.tag]
+        .some(v => String(v || '').toLowerCase().includes(q))
+    );
+  }
 
   // Helper to build URL with query params
   const buildShopUrl = (updates) => {
@@ -71,6 +79,7 @@ export function renderShop(params = {}) {
       sellerType: currentSellerType,
       price: currentPriceRange,
       stock: inStockOnly ? '1' : '0',
+      q: searchQuery,
       ...updates
     };
     const parts = [];
@@ -79,6 +88,7 @@ export function renderShop(params = {}) {
     if (next.sellerType && next.sellerType !== 'All') parts.push(`sellerType=${encodeParam(next.sellerType)}`);
     if (next.price && next.price !== 'All') parts.push(`price=${encodeParam(next.price)}`);
     if (next.stock === '1') parts.push(`stock=1`);
+    if (next.q) parts.push(`q=${encodeParam(next.q)}`);
     return `/shop${parts.length > 0 ? '?' + parts.join('&') : ''}`;
   };
 
@@ -183,7 +193,7 @@ export function renderShop(params = {}) {
           <div class="search-input-wrap" style="flex: 1; max-width: 480px;">
             <i class="fas fa-search" aria-hidden="true"></i>
             <label class="sr-only" for="shop-search">Search products</label>
-            <input type="text" class="search-input" id="shop-search" placeholder="Search clothes, food, medicine, toys...">
+            <input type="text" class="search-input" id="shop-search" placeholder="Search clothes, food, medicine, toys..." value="${escapeHtml(searchQuery)}">
           </div>
 
           <div style="font-size: 13px; color: var(--text-muted);">

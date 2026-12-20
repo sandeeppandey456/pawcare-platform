@@ -27,7 +27,7 @@ export default [
     }
   },
   {
-    files: ['api/**/*.js', 'scripts/**/*.js', 'mobile/scripts/**/*.{js,mjs}', '*.config.js'],
+    files: ['api/**/*.js', 'scripts/**/*.{js,mjs}', 'mobile/scripts/**/*.{js,mjs}', '*.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
